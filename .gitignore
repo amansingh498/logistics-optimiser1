@@ -1,28 +1,66 @@
-# Python
+# ─── Python & Virtual Environments ─────────────────────────────────────────────
 __pycache__/
 *.py[cod]
+*$py.class
+*.so
+*.pyd
+*.dll
+*.egg-info/
 .venv/
 venv/
+ENV/
+env/
 
-# Backend runtime artifacts
+# ─── Testing & Quality ────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+
+# ─── Backend Runtime & Database ───────────────────────────────────────────────
 backend/api/logistics.db
-*.db
 logistics.db
-backend/api/*.pyd
-backend/api/*.so
-backend/api/*.dll
+*.db
+*.sqlite
+*.sqlite3
 
-# Native build output
+# ─── Native C++ Engine Build Output ──────────────────────────────────────────
 backend/engine/build/
+*.obj
+*.o
+*.a
+*.lib
+*.exe
 
-# Editor and local tooling
+# ─── Node.js & Frontend ───────────────────────────────────────────────────────
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+.npm/
+*.tsbuildinfo
+.eslintcache
+
+# ─── Environment & Secrets ───────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+frontend/.env.local
+
+# ─── Editors & IDEs ───────────────────────────────────────────────────────────
 .vscode/
+.idea/
+*.swp
+*.swo
 .codex-runtime/
 
-# OS noise
+# ─── OS Noise ────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
+ehthumbs.db
+desktop.ini
 
+# ─── Temporary Scratch ────────────────────────────────────────────────────────
 prompt.txt
 error.txt
 report.txt
