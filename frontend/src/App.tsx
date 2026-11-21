@@ -3,6 +3,7 @@ import './App.css';
 import { Node, Vehicle, Edge, VRPSolution, ValidationReport } from './types';
 import { solveVRP, validateScenario, buildDistanceMatrix } from './api/logistics';
 import { saveConfig, loadConfig, listConfigs } from './api/db';
+import { solveVRPLocally } from './utils/localSolver';
 import { NodeList } from './components/NodeList';
 import { VehicleList } from './components/VehicleList';
 import { SolutionPanel } from './components/SolutionPanel';
@@ -34,7 +35,10 @@ function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [activeView, setActiveView] = useState<'optimize' | 'scenario'>('optimize');
   const [hasEnteredDemo, setHasEnteredDemo] = useState(false);
-  const [matrixStatus, setMatrixStatus] = useState('Road matrix not built yet');
+  const [matrixStatus, setMatrixStatus] = useState('Road matrix initializing...');
+  const [loadingMatrix, setLoadingMatrix] = useState(false);
+  const [solveError, setSolveError] = useState<string | null>(null);
+  const [solveNotice, setSolveNotice] = useState<string | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const savedTheme = window.localStorage.getItem('routeforge-theme');
     return savedTheme === 'dark' ? 'dark' : 'light';
@@ -55,13 +59,16 @@ function App() {
     window.localStorage.setItem('routeforge-theme', theme);
   }, [theme]);
 
+  // Automatically validate and build road travel matrix when nodes change
   useEffect(() => {
-    setMatrixStatus('Road matrix not built yet');
     const timeoutId = window.setTimeout(() => {
       runValidation(false);
-    }, 300);
+      if (nodes.length >= 2) {
+        prepareDistanceMatrix();
+      }
+    }, 350);
     return () => window.clearTimeout(timeoutId);
-  }, [nodes, vehicles]);
+  }, [nodes]);
 
   const fetchConfigs = async () => {
     try {
@@ -202,43 +209,65 @@ function App() {
   };
 
   const prepareDistanceMatrix = async () => {
+    if (nodes.length < 2) {
+      setMatrixStatus('Need at least 2 locations to build matrix');
+      return [];
+    }
+    setLoadingMatrix(true);
     setMatrixStatus('Building road travel matrix...');
     try {
       const matrix = await buildDistanceMatrix(nodes);
       if (matrix.provider === 'osrm') {
-        setMatrixStatus(`Using OSRM road travel matrix (${matrix.edges.length} directed edges)`);
+        setMatrixStatus(`🛣️ Using OSRM road travel matrix (${matrix.edges.length} directed edges)`);
       } else if (matrix.provider === 'straight_line_fallback') {
-        setMatrixStatus(`Using estimated straight-line fallback (${matrix.edges.length} directed edges)`);
+        setMatrixStatus(`📏 Using estimated straight-line travel matrix (${matrix.edges.length} directed edges)`);
       } else {
         setMatrixStatus(`Using ${matrix.provider.replaceAll('_', ' ')} matrix (${matrix.edges.length} directed edges)`);
       }
       return matrix.edges;
     } catch (error: any) {
       const fallbackEdges = buildStraightLineEdges();
-      setMatrixStatus(`Using local straight-line fallback (${fallbackEdges.length} directed edges)`);
-      console.error(error);
+      setMatrixStatus(`📏 Using local straight-line fallback (${fallbackEdges.length} directed edges)`);
+      console.warn('Distance matrix service unavailable; using local fallback:', error);
       return fallbackEdges;
+    } finally {
+      setLoadingMatrix(false);
     }
   };
 
   const handleSolve = async () => {
+    setSolveError(null);
+    setSolveNotice(null);
     const { depots, customers, warehouses } = prepareScenarioParts();
     if (depots.length === 0 || customers.length === 0 || vehicles.length === 0) {
-      return alert('Setup nodes and vehicles first!');
+      setSolveError('Scenario setup incomplete: at least 1 depot, 1 customer, and 1 vehicle are required to optimize routes.');
+      return;
     }
 
     setLoading(true);
     try {
       const report = await runValidation(false);
       if (report && !report.is_valid) {
-        alert(`Fix validation errors before solving:\n${report.errors.join('\n')}`);
+        setSolveError(`Scenario validation failed:\n• ${report.errors.join('\n• ')}`);
         return;
       }
+
       const dynamicEdges = await prepareDistanceMatrix();
-      const result = await solveVRP(nodes, dynamicEdges, vehicles, depots, customers, warehouses);
+      let result: VRPSolution;
+      try {
+        result = await solveVRP(nodes, dynamicEdges, vehicles, depots, customers, warehouses);
+        setSolveNotice(`Optimized ${result.routes.length} vehicle routes (${result.total_distance_km.toFixed(1)} km) using ${result.algorithm_used}.`);
+      } catch (backendError: any) {
+        console.warn('Backend solver unavailable, using local heuristic solver:', backendError);
+        result = solveVRPLocally(nodes, vehicles, depots, customers, dynamicEdges);
+        setSolveNotice(`Solved using local heuristic fallback (backend API returned: ${backendError.message})`);
+      }
+
       setSolution(result);
+      setResultsCollapsed(false);
     } catch (err: any) {
-      alert(`Error: ${err.message}`);
+      console.error('Solve error:', err);
+      setSolveError(`Optimization error: ${err.message || 'Unknown solver failure'}`);
     } finally {
       setLoading(false);
     }
@@ -409,6 +438,14 @@ function App() {
                   <option value="">Load Scenario...</option>
                   {savedConfigs.map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
+                <button
+                  className="btn-secondary"
+                  onClick={() => prepareDistanceMatrix()}
+                  disabled={loadingMatrix}
+                  title="Compute real road distances using OSRM or straight-line fallback"
+                >
+                  {loadingMatrix ? 'Building...' : '🛣️ Road Matrix'}
+                </button>
                 <button className="btn-secondary" onClick={() => runValidation(true)} disabled={validating}>
                   {validating ? 'Checking...' : 'Validate'}
                 </button>
@@ -456,14 +493,65 @@ function App() {
                 <div className="optimize-status">
                   {validationReport?.is_valid === false ? 'Needs scenario fixes' : 'Ready for analysis'}
                 </div>
+                <button
+                  className="btn-secondary"
+                  onClick={() => prepareDistanceMatrix()}
+                  disabled={loadingMatrix}
+                  title="Compute real road distances using OSRM or straight-line fallback"
+                >
+                  {loadingMatrix ? 'Building...' : '🛣️ Road Matrix'}
+                </button>
                 <button className="btn-secondary" onClick={() => runValidation(true)} disabled={validating}>
                   {validating ? 'Checking...' : 'Validate'}
                 </button>
                 <button className="btn-primary" onClick={handleSolve} disabled={loading}>
-                  {loading ? 'Optimizing...' : 'Optimize Routes'}
+                  {loading ? (
+                    <>
+                      <span className="spinner-mini" style={{ display: 'inline-block', width: '12px', height: '12px', border: '2px solid #ffffff', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite', marginRight: '6px' }}></span>
+                      Optimizing Routes...
+                    </>
+                  ) : (
+                    '⚡ Optimize Routes'
+                  )}
                 </button>
               </div>
             </div>
+
+            {solveError && (
+              <div style={{
+                background: 'rgba(239, 68, 68, 0.12)',
+                border: '1px solid #ef4444',
+                borderRadius: '8px',
+                padding: '12px 16px',
+                marginBottom: '16px',
+                color: '#dc2626',
+                fontSize: '0.88rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center'
+              }}>
+                <div style={{ whiteSpace: 'pre-line' }}>⚠️ {solveError}</div>
+                <button onClick={() => setSolveError(null)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 800, color: '#dc2626' }}>✕</button>
+              </div>
+            )}
+
+            {solveNotice && (
+              <div style={{
+                background: 'rgba(16, 185, 129, 0.12)',
+                border: '1px solid #10b981',
+                borderRadius: '8px',
+                padding: '10px 16px',
+                marginBottom: '16px',
+                color: '#059669',
+                fontSize: '0.88rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center'
+              }}>
+                <div>✅ {solveNotice}</div>
+                <button onClick={() => setSolveNotice(null)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 800, color: '#059669' }}>✕</button>
+              </div>
+            )}
 
             <div className="scenario-kpis">
               <div>

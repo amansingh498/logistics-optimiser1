@@ -6,6 +6,8 @@ venv/
 
 # Backend runtime artifacts
 backend/api/logistics.db
+*.db
+logistics.db
 backend/api/*.pyd
 backend/api/*.so
 backend/api/*.dll

@@ -55,8 +55,14 @@ struct VRPSolution {
     int                unserved_customers = 0;
     std::string        algorithm_used;
 
-    // Did we serve every customer?
-    bool is_complete() const { return unserved_customers == 0; }
+    // Did we serve every customer and are all routes feasible?
+    bool is_complete() const {
+        if (unserved_customers != 0) return false;
+        for (const auto& r : routes) {
+            if (!r.feasible) return false;
+        }
+        return true;
+    }
 };
 
 } // namespace logistics

@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
     add_compile_options(/W4 /permissive-)
 else()
-    add_compile_options(-Wall -Wextra -Wpedantic -O2 -march=native)
+    add_compile_options(-Wall -Wextra -Wpedantic -O2 -fno-omit-frame-pointer)
 endif()
 
 # ── Include dirs ──────────────────────────────────────────────────────────────
@@ -28,6 +28,10 @@ target_include_directories(logistics_core PUBLIC include)
 add_executable(test_engine tests/test_engine.cpp)
 target_link_libraries(test_engine PRIVATE logistics_core)
 
+# ── Benchmark executable ──────────────────────────────────────────────────────
+add_executable(benchmark_runner tests/benchmark_runner.cpp)
+target_link_libraries(benchmark_runner PRIVATE logistics_core)
+
 # ── Pybind11 Integration (Phase 2) ────────────────────────────────────────────
 include(FetchContent)
 FetchContent_Declare(
@@ -42,5 +46,7 @@ target_link_libraries(logistics_engine PRIVATE logistics_core)
 target_include_directories(logistics_engine PRIVATE include)
 
 if(WIN32 AND NOT MSVC)
+    target_link_options(test_engine PRIVATE "-static-libgcc" "-static-libstdc++")
+    target_link_options(benchmark_runner PRIVATE "-static-libgcc" "-static-libstdc++")
     target_link_options(logistics_engine PRIVATE "-static-libgcc" "-static-libstdc++" "-static")
 endif()

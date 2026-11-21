@@ -76,3 +76,24 @@ export interface VRPSolution {
   routes: Route[];
   execution_time_ms?: number;
 }
+
+export interface TurnStep {
+  instruction: string;
+  distance_km: number;
+  duration_min: number;
+  maneuver_type?: string;
+}
+
+export interface RouteGeometry {
+  vehicle_id: number;
+  coordinates: [number, number][]; // [lat, lon]
+  distance_km: number;
+  duration_min: number;
+  steps: TurnStep[];
+  provider: string;
+}
+
+export interface RoutesGeometryResponse {
+  routes: RouteGeometry[];
+  warnings: string[];
+}

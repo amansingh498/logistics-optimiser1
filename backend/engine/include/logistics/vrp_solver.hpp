@@ -47,14 +47,18 @@ private:
     void two_opt(Route& route, const VRPProblem& prob);
     
     // Dynamic Programming: Held-Karp for optimal TSP sequence in short routes
-    void held_karp(Route& route);
+    void held_karp(Route& route, const VRPProblem& prob, const Vehicle* vehicle = nullptr);
 
     void load_balance(VRPSolution& sol, const VRPProblem& prob);
 
     // ── Helpers ───────────────────────────────────────────────────────────
-    double route_cost(const Route& r, const VRPProblem& prob) const;
+    double route_cost(const Route& r) const;
     void   compute_route_metrics(Route& r) const;
     bool   check_time_window(const Route& r, const VRPProblem& prob) const;
+    bool   check_vehicle_range(const Route& r, const Vehicle& v) const;
+    void   verify_route_feasibility(Route& r, const Vehicle& v, const VRPProblem& prob) const;
+
+    const Vehicle* find_vehicle(const VRPProblem& prob, VehicleId vid) const;
 
     const Graph&   graph_;
     SolverConfig   cfg_;

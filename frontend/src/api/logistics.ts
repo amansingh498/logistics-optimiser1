@@ -1,4 +1,4 @@
-import { Node, Edge, Vehicle, VRPSolution, ValidationReport, DistanceMatrixResult } from '../types';
+import { Node, Edge, Vehicle, VRPSolution, ValidationReport, DistanceMatrixResult, RoutesGeometryResponse } from '../types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
@@ -80,3 +80,104 @@ export async function solveVRP(
   return response.json();
 }
 
+export async function fetchRoutesGeometry(
+  routes: { vehicle_id: number; stops: Node[] }[],
+  provider: 'osrm' | 'straight_line' = 'osrm'
+): Promise<RoutesGeometryResponse> {
+  // 1. Try backend API endpoint first
+  try {
+    const response = await fetch(`${API_BASE}/routes-geometry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ routes, provider }),
+    });
+
+    if (response.ok) {
+      return await response.json();
+    }
+  } catch (err) {
+    // Backend offline or unreachable
+  }
+
+  // 2. Direct browser OSRM query if backend returned 404 or is restarting
+  if (provider === 'osrm') {
+    try {
+      const osrmResults = await Promise.all(
+        routes.map(async (r) => {
+          if (r.stops.length < 2) {
+            return {
+              vehicle_id: r.vehicle_id,
+              coordinates: r.stops.map((s) => [s.lat, s.lon] as [number, number]),
+              distance_km: 0,
+              duration_min: 0,
+              steps: [],
+              provider: 'none' as const,
+            };
+          }
+
+          const coordsStr = r.stops.map((s) => `${s.lon.toFixed(6)},${s.lat.toFixed(6)}`).join(';');
+          const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 3500);
+
+          try {
+            const res = await fetch(url, { signal: controller.signal });
+            clearTimeout(timer);
+            const data = await res.json();
+            if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+              const rData = data.routes[0];
+              const coords = rData.geometry.coordinates.map((c: [number, number]) => [c[1], c[0]] as [number, number]);
+              return {
+                vehicle_id: r.vehicle_id,
+                coordinates: coords,
+                distance_km: Math.round((rData.distance / 1000) * 10) / 10,
+                duration_min: Math.round(rData.duration / 60),
+                steps: [],
+                provider: 'osrm' as const,
+              };
+            }
+          } catch {
+            clearTimeout(timer);
+          }
+
+          // Local straight line for this route if OSRM query failed
+          return {
+            vehicle_id: r.vehicle_id,
+            coordinates: r.stops.map((s) => [s.lat, s.lon] as [number, number]),
+            distance_km: 0,
+            duration_min: 0,
+            steps: [],
+            provider: 'straight_line' as const,
+          };
+        })
+      );
+
+      return { routes: osrmResults, warnings: [] };
+    } catch {
+      // Fall through to straight-line fallback below
+    }
+  }
+
+  // 3. Guaranteed straight-line fallback
+  return {
+    routes: routes.map((r) => {
+      let totalDist = 0;
+      for (let i = 0; i + 1 < r.stops.length; i++) {
+        const a = r.stops[i];
+        const b = r.stops[i + 1];
+        const latKm = (a.lat - b.lat) * 111.32;
+        const lonKm = (a.lon - b.lon) * 111.32 * Math.cos(((a.lat + b.lat) / 2) * (Math.PI / 180));
+        totalDist += Math.sqrt(latKm * latKm + lonKm * lonKm);
+      }
+      return {
+        vehicle_id: r.vehicle_id,
+        coordinates: r.stops.map((s) => [s.lat, s.lon] as [number, number]),
+        distance_km: Math.round(totalDist * 10) / 10,
+        duration_min: Math.round(totalDist * 1.5),
+        steps: [],
+        provider: 'straight_line' as const,
+      };
+    }),
+    warnings: [],
+  };
+}
