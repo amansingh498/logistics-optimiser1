@@ -1,169 +1,162 @@
-# RouteForge - Production Vehicle Routing & Fleet Logistics Optimizer
+# RouteForge — ML-Enhanced Vehicle Routing & Fleet Logistics Optimizer
 
-RouteForge is a high-performance, production-grade Vehicle Routing Problem (VRP) optimization system designed for real-world dispatching, fleet management, and multi-depot distribution networks.
+RouteForge is a **Vehicle Routing Problem with Time Windows (VRPTW)** and **ML ETA Prediction** system for multi-depot dispatching, fleet sizing, and urban logistics (benchmarked on **Solomon 25- & 100-customer VRPTW**, **Google OR-Tools**, and **Delhi-NCR** topologies up to **200 stops**).
 
-It combines a **cycle-accurate C++17 algorithm engine**, a **FastAPI microservice**, and an **interactive React 19 Leaflet dispatch workspace**.
+It combines a **C++17 Optimization Engine** (Dijkstra + Held-Karp DP + Asymmetric 2-Opt + Simulated Annealing with Route Elimination), a **scikit-learn ML Travel-Time Predictor** trained on real **NYC TLC Yellow Taxi Trip** data, a **FastAPI microservice**, and a **React 19 + Leaflet dispatch workspace**.
 
 ---
 
-## ⚡ Empirical Benchmarks vs. Naive Baseline
+## ⚡ Empirical Benchmarks & Gap to Optimal
 
-The RouteForge C++ engine is mathematically benchmarked against naive Nearest-Neighbor (Greedy) heuristics across realistic operational topologies:
+> **Note on Solomon Objective**: Standard Solomon VRPTW benchmarks use a hierarchical objective—**minimize vehicle count first, then total distance**. Both metrics (plus any unserved stops) are reported explicitly below.
 
-| Benchmark Scenario | Naive Baseline Distance | RouteForge Optimizer | Distance Savings | Fleet Size (Naive $\to$ Opt) | Fleet Savings | Solve Time |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Fleet Sizing & Multi-Corridor** | 50.0 km | **40.3 km** | **$-19.4\%$** | $4 \to 3$ vehicles | **$-25.0\%$** | 0.08 ms |
-| **Dual-Rail Ladder TSP** | 40.9 km | **33.0 km** | **$-19.4\%$** | $1 \to 1$ vehicle | — | 0.02 ms |
-| **Asymmetric Highway Corridor** | 101.0 km | **74.0 km** | **$-26.7\%$** | $1 \to 1$ vehicle | — | 0.01 ms |
-| **High-Density Metro Grid** | 157.0 km | **146.0 km** | **$-7.0\%$** | $5 \to 5$ vehicles | — | 1.15 ms |
-| **Overall Aggregate** | **348.9 km** | **293.3 km** | **$-15.8\%$** | **$11 \to 10$ vehicles** | **$-9.1\%$** | **< 1.5 ms** |
+### 1. Solomon VRPTW Benchmarks (Equal 500 ms Time Budget)
 
-### Algorithmic Highlights
-* **Exact Held-Karp Dynamic Programming (Bitmask $O(2^n n^2)$)**: Used for exact route optimality on clusters up to 18 stops per vehicle.
-* **Asymmetric 2-Opt Local Search ($O(n^2)$)**: Evaluates directed edge reversals with U-turn, one-way, and highway penalties.
-* **Inter-Route Customer Relocation & Fleet Consolidation**: Actively reassigns orders across routes to eliminate redundant vehicles and minimize overall fleet operating cost.
-* **Three-Tier Resilient Fallback**: C++ pybind11 Engine $\to$ Python heuristic fallback $\to$ Client-side TypeScript heuristic fallback.
+| Instance | Best-Known Optimal | Naive Greedy | RouteForge (`METAHEURISTIC` SA) | Google OR-Tools (GLS, 500 ms) |
+| :--- | :---: | :---: | :---: | :---: |
+| **C101-25** | 3 veh / 191.30 km | 6 veh / 370.23 km (`+93.5%`) | **3 veh / 191.81 km (`+0.27%`)** | 3 veh / 191.81 km (`+0.27%`) |
+| **R101-25** | 8 veh / 617.10 km | 12 veh / 907.44 km (`+47.1%`) | **8 veh / 633.33 km (`+2.63%`)** | 8 veh / 632.80 km (`+2.54%`) |
+| **C101-100** | 10 veh / 828.94 km | 21 veh / 1697.19 km (`+104.7%`) | 11 veh / 889.02 km (`+7.25%`) | **10 veh / 854.31 km (`+3.06%`)** |
+| **R101-100** | 19 veh / 1650.80 km | 25 veh / 1621.90 km (22 unserved) | 20 veh / 1624.87 km (**2 unserved**) | *No feasible solution in 500 ms* |
+| **RC101-100** | 14 veh / 1696.95 km | 25 veh / 2549.12 km (6 unserved) | 17 veh / 1858.03 km (**2 unserved**) | *No feasible solution in 500 ms* |
+
+* **25-Customer Average**: RouteForge `METAHEURISTIC` matches OR-Tools on **vehicle count** (`3/3` on C101-25, `8/8` on R101-25) with an average distance gap of **+1.45%** (`+0.27%` / `+2.63%`) in 500 ms.
+* **100-Customer**: On `C101-100`, `METAHEURISTIC` cuts fleet size from `21` → `11` vehicles (`+1` vs optimal, `+7.25%` distance gap). On tight-window `R101-100` & `RC101-100` (capped at 25 vehicles without penalty disjunctions), `METAHEURISTIC` cuts unserved stops from `22 → 2` and `6 → 2`, respectively.
+
+### 2. Scalability & Runtime (10 to 200 Stops, 500 ms Budget)
+
+| Problem Size | Naive Greedy | `GREEDY_2OPT` + DP | `METAHEURISTIC` (500 ms cap) | Distance Savings vs. Naive |
+| :--- | :---: | :---: | :---: | :---: |
+| **10 stops** | 92.72 km (0.16 ms) | 90.00 km (1.47 ms) | **90.00 km** | **$-2.93\%$** |
+| **25 stops** | 170.03 km (0.74 ms) | 164.28 km (8.71 ms) | **164.28 km** | **$-3.38\%$** |
+| **50 stops** | 300.40 km (3.03 ms) | 275.92 km (6.41 ms) | **270.53 km** | **$-9.94\%$** |
+| **100 stops** | 528.31 km (16.39 ms) | 454.91 km (46.60 ms) | **454.91 km** | **$-13.89\%$** |
+| **200 stops** | 831.22 km (105.60 ms) | 789.03 km (104.40 ms) | **789.03 km** | **$-5.08\%$** |
+
+*Note*: At 100–200 stops, deterministic `2-Opt` + `Held-Karp` + `load_balance` already finds a strong local optimum in `< 105 ms`; within a 500 ms budget, random 1-point SA perturbations do not improve further without larger-neighborhood ruin-and-recreate (Shaw removal).
+
+### 3. Multi-Corridor Fleet Consolidation (C++ Native Suite)
+* **Fleet Sizing & Multi-Corridor**: **$4 \to 3$ vehicles ($-25.0\%$ fewer vehicles)** and **$-19.4\%$ shorter total distance** ($50.0\text{ km} \to 40.3\text{ km}$).
+* **Asymmetric Highway Corridor**: **$-26.7\%$ shorter total distance** ($101.0\text{ km} \to 74.0\text{ km}$) with directed U-turn penalties.
+
+---
+
+## 🤖 ML Travel-Time / ETA Predictor
+
+RouteForge includes a `HistGradientBoostingRegressor` ([eta_predictor.py](file:///c:/Projects/Aslan%20Industries/logistics-optimiser1/backend/ml/eta_predictor.py)) trained on **real NYC TLC Yellow Taxi Trip records** (`backend/ml/data/nyc_tlc_sample.csv`, 14,576 cleaned trips after filtering distance/duration/speed outliers):
+* **Features**: `distance_km`, `free_flow_time_min`, `hour_of_day` + cyclical $\sin/\cos$ encoding, `day_of_week`, `is_peak_hour`, `weather` (`clear`, `heatwave`, `rain`, `fog`), and `zone_type` (`highway`, `arterial`, `urban_core`).
+* **Real-World Holdout Metrics** (`11,660` train / `2,916` test):
+  * **MAE**: `3.62 min`
+  * **RMSE**: `5.38 min`
+  * **$R^2$**: `0.6631`
+* **Offline/CI Fallback**: If no real trip CSV is present, the trainer automatically falls back to a clearly labelled synthetic 8,000-trip corridor simulation (`dataset_source="Synthetic Delhi-NCR Corridor Simulation (fallback)"`) so CI and fresh Docker containers still run cleanly.
+
+Predicted travel times and congestion factors feed directly into `/distance-matrix` edge weights before invoking `/optimize`.
+
+---
+
+## 📐 Complexity & Runtime Analysis
+
+| Component | Time Complexity | Space Complexity | Notes |
+| :--- | :---: | :---: | :--- |
+| **All-Pairs Shortest Path (Dijkstra)** | $O(V \cdot (E + V \log V))$ | $O(V^2)$ | Precomputes directed distance/time/cost matrix |
+| **Greedy Construction (VRPTW)** | $O(K \cdot N^2)$ | $O(N)$ | $K$ vehicles, $N$ customers; checks capacity, range, time windows |
+| **Asymmetric 2-Opt Local Search** | $O(I \cdot N^2)$ | $O(1)$ | Directed segment reversal verification ($I \le 100$) |
+| **Held-Karp Exact TSP DP** | $O(2^m \cdot m^2)$ | $O(2^m \cdot m)$ | Exact optimality for route clusters with $m \le 12$ stops |
+| **Simulated Annealing Metaheuristic** | $O(\min(T, \text{budget}) \cdot N)$ | $O(K \cdot N)$ | Scaled iterations ($\max(2500, 150N)$) or wall-clock `time_budget_ms` |
+| **ML ETA Batch Inference** | $O(\|E\| \cdot D)$ | $O(\|E\|)$ | Vectorized tree inference across all matrix edges (< 5 ms for 200 stops) |
 
 ---
 
 ## 🏗️ System Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                       React 19 Frontend                     │
-│  • Leaflet Interactive Map (OpenStreetMap + Regional Mirror) │
-│  • Stop Sequence Badges & Turn-by-Turn Maneuver Drawer      │
-│  • Scenario Builder, CSV/XLSX Import & Real-time Validation │
-│  • Pure TypeScript Client Solver Fallback                   │
-└──────────────────────────────┬──────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│                       React 19 Frontend                      │
+│  • Direct-to-Workspace Dispatch Control Center & Leaflet Map │
+│  • Delhi-NCR (20 stops) & 200-Stop Stress Test Presets       │
+│  • ML ETA Controls (Departure Hour + Weather) & Time Windows │
+│  • Stop Sequence Badges & Turn-by-Turn Maneuver Drawer       │
+└──────────────────────────────┬───────────────────────────────┘
                                │ HTTP / JSON
-┌──────────────────────────────▼──────────────────────────────┐
-│                      FastAPI Backend Service                │
-│  • /solve & /compare endpoints                              │
-│  • /distance-matrix (OSRM Driving Tables + Euclidean)       │
-│  • /routes-geometry (Full GeoJSON polyline curves)          │
-│  • Scenario Validation & SQLite Persistence                 │
-└──────────────────────────────┬──────────────────────────────┘
+┌──────────────────────────────▼───────────────────────────────┐
+│                      FastAPI Backend Service                 │
+│  • /optimize, /solve & /compare endpoints                    │
+│  • /predict-eta (scikit-learn HistGradientBoostingRegressor) │
+│  • /distance-matrix (OSRM + ML ETA + Euclidean Fallback)     │
+│  • /routes-geometry (Full GeoJSON polyline curves)           │
+└──────────────────────────────┬───────────────────────────────┘
                                │ pybind11 Native Bridge
-┌──────────────────────────────▼──────────────────────────────┐
-│                    C++17 Logistics Engine                   │
-│  • Directed Graph & Adjacency Matrix                        │
-│  • Held-Karp Exact TSP + Asymmetric 2-Opt                   │
-│  • Multi-Vehicle Relocation & Fleet Sizing                  │
-└─────────────────────────────────────────────────────────────┘
+┌──────────────────────────────▼───────────────────────────────┐
+│                    C++17 Logistics Engine                    │
+│  • Directed Graph & Dijkstra All-Pairs Matrix                │
+│  • VRPTW Arrival / Wait / Service Time Window Validator      │
+│  • Held-Karp Exact DP + Asymmetric 2-Opt + SA Metaheuristic  │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 🚀 Quick Start Guide
+## 🚀 Quick Start
 
-### Prerequisites
-* **C++ Compiler**: GCC / MinGW-w64 (supporting C++17)
-* **CMake**: 3.16+
-* **Python**: 3.8+ (3.11–3.14 supported)
-* **Node.js**: 18+ & npm
+### Option A: Docker Compose
+```bash
+docker compose up --build
+```
+* Frontend: `http://localhost:5173`
+* Backend API & Swagger Docs: `http://localhost:8000/docs`
 
----
+### Option B: Manual Local Setup
 
-### 1. Build the Native C++ Engine
-
+#### 1. Build the Native C++ Engine
 ```powershell
 cd backend/engine
 mkdir build
 cd build
 cmake .. -G "MinGW Makefiles"
 cmake --build .
+copy logistics_engine.*.pyd ..\..\api\
 ```
 
-*This generates the native Python extension `logistics_engine.*.pyd` as well as the unit test and benchmark executables.*
-
----
-
-### 2. Run the Backend API
-
+#### 2. Run the Backend API & ML Pipeline
 ```powershell
 cd backend/api
-
-# Create and activate virtual environment
 python -m venv venv
 .\venv\Scripts\activate
-
-# Install dependencies
 pip install -r requirements.txt
-
-# Run the server with auto-reload
+python ..\ml\eta_predictor.py
 python main.py
 ```
 
-*The API will be live at `http://localhost:8000` with Swagger docs at `http://localhost:8000/docs`.*
-
----
-
-### 3. Launch the Frontend Workspace
-
+#### 3. Launch the Frontend
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
 
-*Open `http://localhost:5173/` in your browser.*
-
 ---
 
-## 🧪 Running Tests & Benchmarks
+## 🧪 Tests & CI
 
-### 1. C++ Native Unit Tests (14/14 tests)
+Every push and pull request runs the automated **GitHub Actions CI** workflow ([.github/workflows/ci.yml](file:///c:/Projects/Aslan%20Industries/logistics-optimiser1/.github/workflows/ci.yml)):
+
 ```powershell
+# 1. C++ Native Unit Tests (16/16 passing)
 .\backend\engine\build\test_engine.exe
-```
-*Validates graph building, asymmetric distance lookups, 2-Opt local search, Held-Karp bitmask DP, capacity constraints, and vehicle range limits in ~1.3 ms.*
 
-### 2. C++ Empirical Benchmark Runner
-```powershell
+# 2. C++ & Solomon/OR-Tools/Scale Benchmarks
 .\backend\engine\build\benchmark_runner.exe
-```
-*Executes the cycle-accurate benchmark comparisons between Naive Greedy and the RouteForge Optimizer.*
+python backend/benchmarks/solomon_benchmark.py
 
-### 3. Backend API Test Suite
-```powershell
+# 3. FastAPI + ML ETA Pytest Suite (27/27 passing)
 python -m pytest backend/api/tests -v
-```
-*Tests scenario validation, distance matrix construction, route geometries, solver worker IPC, and configuration persistence.*
 
-### 4. Frontend Type Check & Production Build
-```powershell
-cd frontend
-npm run build
-```
-
----
-
-## 🌐 Production Deployment
-
-### Cloudflare Pages (Frontend)
-Set the environment variable in Cloudflare Pages:
-```env
-VITE_API_BASE_URL=https://your-backend-service.onrender.com
-```
-Build configuration:
-* **Framework**: Vite
-* **Build command**: `npm run build`
-* **Build output directory**: `dist`
-
-### Render / Linux Container (Backend)
-```text
-Root Directory: backend/api
-Build Command: pip install -r requirements.txt
-Start Command: uvicorn main:app --host 0.0.0.0 --port $PORT
-```
-Set environment variables:
-```env
-CORS_ORIGINS=https://your-pages-project.pages.dev
-OSRM_TIMEOUT_SECONDS=2.5
+# 4. Frontend TypeScript & Vite Production Build
+npm run build --prefix frontend
 ```
 
 ---
 
 ## 📄 License
-This project is proprietary and developed under Aslan Industries.
+Licensed under the [MIT License](LICENSE).

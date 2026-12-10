@@ -23,6 +23,8 @@ logistics.db
 *.db
 *.sqlite
 *.sqlite3
+*.joblib
+backend/ml/data/
 
 # ─── Native C++ Engine Build Output ──────────────────────────────────────────
 backend/engine/build/
@@ -64,3 +66,4 @@ desktop.ini
 prompt.txt
 error.txt
 report.txt
+plan.txt
