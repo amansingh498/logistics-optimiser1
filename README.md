@@ -4,6 +4,8 @@ RouteForge is a **Vehicle Routing Problem with Time Windows (VRPTW)** and **ML E
 
 It combines a **C++17 Optimization Engine** (Dijkstra + Held-Karp DP + Asymmetric 2-Opt + Simulated Annealing with Route Elimination), a **scikit-learn ML Travel-Time Predictor** trained on real **NYC TLC Yellow Taxi Trip** data, a **FastAPI microservice**, and a **React 19 + Leaflet dispatch workspace**.
 
+![RouteForge Dispatch Console Demo](docs/demo.gif)
+
 ---
 
 ## ⚡ Empirical Benchmarks & Gap to Optimal
