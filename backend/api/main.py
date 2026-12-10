@@ -37,6 +37,15 @@ from sqlalchemy import create_engine, Column, Integer, String, Text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
+# ML ETA Predictor
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+try:
+    from ml.eta_predictor import eta_predictor
+except Exception:
+    eta_predictor = None
+
 def _parse_cors_origins() -> list[str]:
     raw_origins = os.environ.get("CORS_ORIGINS", "*").strip()
     if not raw_origins or raw_origins == "*":
@@ -175,6 +184,9 @@ class NodeModel(BaseModel):
     lat: float
     lon: float
     demand: float = 0.0
+    time_window_open: float = 0.0
+    time_window_close: float = 1440.0
+    service_time_min: float = 0.0
 
 class EdgeModel(BaseModel):
     id: int
@@ -201,6 +213,8 @@ class SolverRequest(BaseModel):
     w_distance: float = 1.0
     w_time: float = 0.5
     w_cost: float = 0.3
+    strategy: str = "GREEDY_2OPT"
+    respect_time_windows: bool = True
 
 class ConfigSaveRequest(BaseModel):
     name: str
@@ -215,6 +229,17 @@ class DistanceMatrixRequest(BaseModel):
     nodes: List[NodeModel]
     provider: str = "osrm"
     fallback: bool = True
+    use_ml_eta: bool = False
+    departure_hour: int = 9
+    day_of_week: int = 1
+    weather: str = "clear"
+
+class PredictETARequest(BaseModel):
+    distances_km: List[float]
+    free_flow_times_min: Optional[List[float]] = None
+    hour_of_day: int = 9
+    day_of_week: int = 1
+    weather: str = "clear"
 
 class RouteLegQuery(BaseModel):
     vehicle_id: int
@@ -410,6 +435,10 @@ def _validate_scenario(nodes: List[NodeModel], vehicles: List[VehicleModel]) -> 
             warnings.append(f"Customer {node.name}: demand is zero or negative.")
         if node.type != "CUSTOMER" and node.demand != 0:
             warnings.append(f"{node.name}: demand is ignored unless the location is a customer.")
+        if node.time_window_open > node.time_window_close:
+            errors.append(f"Location {node.name}: time_window_open ({node.time_window_open}) exceeds time_window_close ({node.time_window_close}).")
+        if node.service_time_min < 0:
+            errors.append(f"Location {node.name}: service_time_min must be non-negative.")
 
     for node_id in sorted(duplicate_node_ids):
         errors.append(f"Duplicate location id {node_id}.")
@@ -561,6 +590,57 @@ def health():
 def validate_scenario(req: ScenarioValidationRequest):
     return _validate_scenario(req.nodes, req.vehicles)
 
+def _apply_ml_eta_to_edges(
+    edges: List[Dict[str, Any]],
+    departure_hour: int,
+    day_of_week: int,
+    weather: str,
+) -> tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    if not edges or eta_predictor is None:
+        return edges, None
+
+    preds = eta_predictor.predict_batch(
+        distances_km=[e["distance_km"] for e in edges],
+        free_flow_times_min=[e["time_min"] for e in edges],
+        hour_of_day=departure_hour,
+        day_of_week=day_of_week,
+        weather=weather,
+    )
+    for edge, pred in zip(edges, preds):
+        edge["time_min"] = pred["predicted_time_min"]
+        edge["congestion_factor"] = pred["congestion_factor"]
+
+    metrics_dict = None
+    if eta_predictor.metrics is not None:
+        metrics_dict = {
+            "mae_min": eta_predictor.metrics.mae_min,
+            "rmse_min": eta_predictor.metrics.rmse_min,
+            "r2": eta_predictor.metrics.r2,
+        }
+    return edges, metrics_dict
+
+
+@app.post("/predict-eta")
+def predict_eta(req: PredictETARequest):
+    if eta_predictor is None:
+        raise HTTPException(status_code=503, detail="ML ETA predictor is unavailable.")
+    predictions = eta_predictor.predict_batch(
+        distances_km=req.distances_km,
+        free_flow_times_min=req.free_flow_times_min,
+        hour_of_day=req.hour_of_day,
+        day_of_week=req.day_of_week,
+        weather=req.weather,
+    )
+    metrics_dict = None
+    if eta_predictor.metrics is not None:
+        metrics_dict = {
+            "mae_min": eta_predictor.metrics.mae_min,
+            "rmse_min": eta_predictor.metrics.rmse_min,
+            "r2": eta_predictor.metrics.r2,
+        }
+    return {"predictions": predictions, "model_metrics": metrics_dict}
+
+
 @app.post("/distance-matrix")
 def distance_matrix(req: DistanceMatrixRequest):
     if len(req.nodes) < 2:
@@ -574,19 +654,35 @@ def distance_matrix(req: DistanceMatrixRequest):
     if provider not in {"osrm", "straight_line"}:
         raise HTTPException(status_code=400, detail="provider must be osrm or straight_line")
 
-    if provider == "straight_line":
-        return {"edges": _straight_line_edges(req.nodes), "provider": "straight_line", "warnings": []}
+    warnings: List[str] = []
+    used_provider = provider
 
-    try:
-        return {"edges": _osrm_distance_matrix(req.nodes), "provider": "osrm", "warnings": []}
-    except ValueError as exc:
-        if not req.fallback:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        return {
-            "edges": _straight_line_edges(req.nodes),
-            "provider": "straight_line_fallback",
-            "warnings": [str(exc)],
-        }
+    if provider == "straight_line":
+        edges = _straight_line_edges(req.nodes)
+    else:
+        try:
+            edges = _osrm_distance_matrix(req.nodes)
+            used_provider = "osrm"
+        except ValueError as exc:
+            if not req.fallback:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            edges = _straight_line_edges(req.nodes)
+            used_provider = "straight_line_fallback"
+            warnings.append(str(exc))
+
+    ml_metrics = None
+    if req.use_ml_eta:
+        edges, ml_metrics = _apply_ml_eta_to_edges(
+            edges, req.departure_hour, req.day_of_week, req.weather
+        )
+
+    return {
+        "edges": edges,
+        "provider": used_provider,
+        "ml_eta_applied": bool(req.use_ml_eta and ml_metrics is not None),
+        "ml_metrics": ml_metrics,
+        "warnings": warnings,
+    }
 
 def _format_maneuver_instruction(step: Dict[str, Any], next_stop_name: str = "") -> str:
     maneuver = step.get("maneuver", {})
@@ -736,6 +832,7 @@ def routes_geometry(req: RoutesGeometryRequest):
     return RoutesGeometryResponse(routes=results, warnings=warnings)
 
 @app.post("/solve")
+@app.post("/optimize")
 def solve_vrp(req: SolverRequest):
     validation = _validate_scenario(req.nodes, req.vehicles)
     if not validation["is_valid"]:
@@ -743,7 +840,11 @@ def solve_vrp(req: SolverRequest):
             status_code=400,
             detail={"message": "Scenario validation failed.", "errors": validation["errors"]},
         )
-    return _solve_isolated(req, "GREEDY_2OPT")
+    allowed_strategies = {"GREEDY_ONLY", "GREEDY_2OPT", "METAHEURISTIC"}
+    strategy = req.strategy.strip().upper() if req.strategy else "GREEDY_2OPT"
+    if strategy not in allowed_strategies:
+        strategy = "GREEDY_2OPT"
+    return _solve_isolated(req, strategy)
 
 @app.post("/compare")
 def compare_vrp(req: SolverRequest):
@@ -753,8 +854,12 @@ def compare_vrp(req: SolverRequest):
             status_code=400,
             detail={"message": "Scenario validation failed.", "errors": validation["errors"]},
         )
+    allowed_strategies = {"GREEDY_2OPT", "METAHEURISTIC"}
+    strategy = req.strategy.strip().upper() if req.strategy else "GREEDY_2OPT"
+    if strategy not in allowed_strategies:
+        strategy = "GREEDY_2OPT"
     res_greedy = _solve_isolated(req, "GREEDY_ONLY")
-    res_opt = _solve_isolated(req, "GREEDY_2OPT")
+    res_opt = _solve_isolated(req, strategy)
     return [res_greedy, res_opt]
 
 @app.post("/import-data")

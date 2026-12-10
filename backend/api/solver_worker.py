@@ -76,9 +76,9 @@ def solve(payload, allow_native=True):
                 n["lon"],
                 n.get("demand", 0.0),
                 0.0,
-                0.0,
-                1440.0,
-                0.0,
+                n.get("time_window_open", 0.0),
+                n.get("time_window_close", 1440.0),
+                n.get("service_time_min", 0.0),
             )
 
         for e in payload["edges"]:
@@ -111,7 +111,9 @@ def solve(payload, allow_native=True):
         ]
 
         cfg = logistics_engine.SolverConfig()
-        cfg.strategy = getattr(logistics_engine.RoutingStrategy, payload["strategy"])
+        strategy_name = payload.get("strategy", "GREEDY_2OPT")
+        cfg.strategy = getattr(logistics_engine.RoutingStrategy, strategy_name, logistics_engine.RoutingStrategy.GREEDY_2OPT)
+        cfg.respect_time_windows = payload.get("respect_time_windows", True)
         cfg.verbose = False
         solver = logistics_engine.VRPSolver(graph, cfg)
         solution = solver.solve(prob)
