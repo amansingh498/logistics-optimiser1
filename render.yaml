@@ -1,11 +1,11 @@
 services:
   - type: web
     name: logi-opt-api
-    runtime: python
-    rootDir: backend/api
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    runtime: docker
+    dockerfilePath: ./Dockerfile
     plan: free
     envVars:
       - key: CORS_ORIGINS
         sync: false
+      - key: OSRM_TIMEOUT_SECONDS
+        value: "2.5"
