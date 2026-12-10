@@ -89,6 +89,7 @@ select {
   flex-direction: column;
   width: 100vw;
   height: 100vh;
+  color: var(--text-primary);
   background: var(--bg-canvas);
 }
 
@@ -566,13 +567,16 @@ select {
   gap: 8px;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
+  color: var(--text-primary);
   background: var(--bg-canvas);
   border: 1px solid var(--border);
   font-size: 12px;
 }
 
 .route-stop-row.depot {
-  background: var(--bg-subtle);
+  color: var(--text-primary);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
   font-weight: 600;
 }
 
