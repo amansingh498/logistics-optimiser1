@@ -4,4 +4,5 @@ pydantic
 sqlalchemy
 scikit-learn
 numpy
+pandas
 joblib
