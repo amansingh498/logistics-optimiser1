@@ -61,6 +61,7 @@ function App() {
   const [matrixStatus, setMatrixStatus] = useState('Matrix initializing...');
   const [loadingMatrix, setLoadingMatrix] = useState(false);
   const [backendState, setBackendState] = useState<'checking' | 'online' | 'sleeping'>('checking');
+  const [showBackendNotice, setShowBackendNotice] = useState(true);
   const [solveError, setSolveError] = useState<string | null>(null);
   const [solveNotice, setSolveNotice] = useState<string | null>(null);
 
@@ -416,18 +417,6 @@ function App() {
             {loading ? 'Optimizing...' : 'Optimize Routes'}
           </button>
 
-          <a
-            className="btn btn-secondary"
-            href={API_BASE}
-            target="_blank"
-            rel="noreferrer"
-            title={`Open backend API (${API_BASE})`}
-            style={{ textDecoration: 'none' }}
-          >
-            <span>API</span>
-            <ExternalLink size={12} />
-          </a>
-
           <button
             type="button"
             className="btn btn-secondary btn-icon"
@@ -473,16 +462,23 @@ function App() {
           </div>
 
           <div className="inspector-body">
-            {backendState !== 'online' && (
+            {showBackendNotice && backendState !== 'online' && (
               <div className="alert-banner info">
                 <span>
-                  {backendState === 'checking'
-                    ? 'Connecting to backend...'
-                    : 'Backend is deployed on Render free tier and may take ~30–50s to start on the first request.'}{' '}
+                  Backend is hosted on Render free tier and may take ~30–50s to start. Please{' '}
                   <a href={API_BASE} target="_blank" rel="noreferrer" className="inline-api-link">
-                    Open API <ExternalLink size={11} />
-                  </a>
+                    wake the backend API <ExternalLink size={11} />
+                  </a>{' '}
+                  before running optimization services.
                 </span>
+                <button
+                  type="button"
+                  className="alert-close"
+                  onClick={() => setShowBackendNotice(false)}
+                  aria-label="Dismiss backend notice"
+                >
+                  <X size={13} />
+                </button>
               </div>
             )}
 
