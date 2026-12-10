@@ -39,7 +39,8 @@ def load_engine():
                 except (OSError, ValueError):
                     pass
     for directory in (ENGINE_BUILD_DIR, API_DIR):
-        for pyd in sorted(directory.glob("logistics_engine*.pyd")):
+        candidates = sorted(directory.glob("logistics_engine*.pyd")) + sorted(directory.glob("logistics_engine*.so"))
+        for pyd in candidates:
             if "old" in pyd.name:
                 continue
             spec = importlib.util.spec_from_file_location("logistics_engine", pyd)

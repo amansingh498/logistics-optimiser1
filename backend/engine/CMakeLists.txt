@@ -22,6 +22,7 @@ add_library(logistics_core STATIC
     src/serializer.cpp
     src/api.cpp
 )
+set_target_properties(logistics_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(logistics_core PUBLIC include)
 
 # ── Test executable ───────────────────────────────────────────────────────────

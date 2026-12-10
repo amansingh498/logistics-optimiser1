@@ -42,7 +42,8 @@ def load_logistics_engine():
                 except (OSError, ValueError):
                     pass
     for path in (API_DIR, ENGINE_BUILD_DIR):
-        for module_path in sorted(path.glob("logistics_engine*.pyd")):
+        candidates = sorted(path.glob("logistics_engine*.pyd")) + sorted(path.glob("logistics_engine*.so"))
+        for module_path in candidates:
             if "old" in module_path.name:
                 continue
             spec = importlib.util.spec_from_file_location("logistics_engine", module_path)

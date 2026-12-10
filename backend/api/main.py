@@ -132,7 +132,8 @@ def _model_dump(model: BaseModel) -> Dict[str, Any]:
 
 def _load_logistics_engine():
     for directory in (API_DIR, ENGINE_BUILD_DIR):
-        for module_path in sorted(directory.glob("logistics_engine*.pyd")):
+        candidates = sorted(directory.glob("logistics_engine*.pyd")) + sorted(directory.glob("logistics_engine*.so"))
+        for module_path in candidates:
             if "old" in module_path.name:
                 continue
             spec = importlib.util.spec_from_file_location("logistics_engine", module_path)
