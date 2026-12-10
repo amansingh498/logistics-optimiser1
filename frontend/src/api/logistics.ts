@@ -1,6 +1,14 @@
 import { Node, Edge, Vehicle, VRPSolution, ValidationReport, DistanceMatrixResult, RoutesGeometryResponse } from '../types';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+export const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
+export async function checkBackendHealth(): Promise<{ status: string; engine?: string }> {
+  const response = await fetch(`${API_BASE}/health`);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  return response.json();
+}
 
 function getErrorMessage(errorBody: string, fallback: string) {
   try {

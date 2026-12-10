@@ -413,6 +413,25 @@ select {
   color: var(--success);
 }
 
+.alert-banner.info {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.inline-api-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.inline-api-link:hover {
+  text-decoration: underline;
+}
+
 .alert-close {
   background: none;
   border: none;

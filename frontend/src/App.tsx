@@ -14,10 +14,11 @@ import {
   RefreshCw,
   Check,
   X,
+  ExternalLink,
 } from 'lucide-react';
 import './App.css';
 import { Node, Vehicle, Edge, VRPSolution, ValidationReport } from './types';
-import { solveVRP, compareVRP, validateScenario, buildDistanceMatrix } from './api/logistics';
+import { API_BASE, checkBackendHealth, solveVRP, compareVRP, validateScenario, buildDistanceMatrix } from './api/logistics';
 import { saveConfig, loadConfig, listConfigs } from './api/db';
 import { solveVRPLocally } from './utils/localSolver';
 import { DELHI_NCR_PRESET, generateDelhi200StopScenario } from './data/delhiNcrPreset';
@@ -59,6 +60,7 @@ function App() {
 
   const [matrixStatus, setMatrixStatus] = useState('Matrix initializing...');
   const [loadingMatrix, setLoadingMatrix] = useState(false);
+  const [backendState, setBackendState] = useState<'checking' | 'online' | 'sleeping'>('checking');
   const [solveError, setSolveError] = useState<string | null>(null);
   const [solveNotice, setSolveNotice] = useState<string | null>(null);
 
@@ -78,6 +80,17 @@ function App() {
 
   useEffect(() => {
     fetchConfigs();
+    let active = true;
+    checkBackendHealth()
+      .then(() => {
+        if (active) setBackendState('online');
+      })
+      .catch(() => {
+        if (active) setBackendState('sleeping');
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -241,6 +254,7 @@ function App() {
         : '';
       const providerName = matrix.provider === 'osrm' ? 'OSRM Road' : 'Euclidean';
       setMatrixStatus(`${providerName} · ${matrix.edges.length} edges${mlTag}`);
+      setBackendState('online');
       return matrix.edges;
     } catch {
       const fallbackEdges = buildStraightLineEdges();
@@ -402,6 +416,18 @@ function App() {
             {loading ? 'Optimizing...' : 'Optimize Routes'}
           </button>
 
+          <a
+            className="btn btn-secondary"
+            href={API_BASE}
+            target="_blank"
+            rel="noreferrer"
+            title={`Open backend API (${API_BASE})`}
+            style={{ textDecoration: 'none' }}
+          >
+            <span>API</span>
+            <ExternalLink size={12} />
+          </a>
+
           <button
             type="button"
             className="btn btn-secondary btn-icon"
@@ -447,6 +473,19 @@ function App() {
           </div>
 
           <div className="inspector-body">
+            {backendState !== 'online' && (
+              <div className="alert-banner info">
+                <span>
+                  {backendState === 'checking'
+                    ? 'Connecting to backend...'
+                    : 'Backend is deployed on Render free tier and may take ~30–50s to start on the first request.'}{' '}
+                  <a href={API_BASE} target="_blank" rel="noreferrer" className="inline-api-link">
+                    Open API <ExternalLink size={11} />
+                  </a>
+                </span>
+              </div>
+            )}
+
             {solveError && (
               <div className="alert-banner error">
                 <span>{solveError}</span>

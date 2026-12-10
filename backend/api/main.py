@@ -580,7 +580,14 @@ def _osrm_distance_matrix(nodes: List[NodeModel]) -> List[Dict[str, Any]]:
 
 @app.get("/")
 def root():
-    return {"message": "Hello"}
+    engine_status = "native" if logistics_engine is not None else "python-fallback"
+    return {
+        "status": "ok",
+        "message": "RouteForge API server is running",
+        "engine": engine_status,
+        "docs_url": "/docs",
+        "health_url": "/health",
+    }
 
 @app.get("/health")
 def health():
