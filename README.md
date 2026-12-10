@@ -43,7 +43,7 @@ It combines a **C++17 Optimization Engine** (Dijkstra + Held-Karp DP + Asymmetri
 
 ## 🤖 ML Travel-Time / ETA Predictor
 
-RouteForge includes a `HistGradientBoostingRegressor` ([eta_predictor.py](file:///c:/Projects/Aslan%20Industries/logistics-optimiser1/backend/ml/eta_predictor.py)) trained on **real NYC TLC Yellow Taxi Trip records** (`backend/ml/data/nyc_tlc_sample.csv`, 14,576 cleaned trips after filtering distance/duration/speed outliers):
+RouteForge includes a `HistGradientBoostingRegressor` ([eta_predictor.py](backend/ml/eta_predictor.py)) trained on **real NYC TLC Yellow Taxi Trip records** (`backend/ml/data/nyc_tlc_sample.csv`, 14,576 cleaned trips after filtering distance/duration/speed outliers):
 * **Features**: `distance_km`, `free_flow_time_min`, `hour_of_day` + cyclical $\sin/\cos$ encoding, `day_of_week`, `is_peak_hour`, `weather` (`clear`, `heatwave`, `rain`, `fog`), and `zone_type` (`highway`, `arterial`, `urban_core`).
 * **Real-World Holdout Metrics** (`11,660` train / `2,916` test):
   * **MAE**: `3.62 min`
@@ -139,7 +139,7 @@ npm run dev
 
 ## 🧪 Tests & CI
 
-Every push and pull request runs the automated **GitHub Actions CI** workflow ([.github/workflows/ci.yml](file:///c:/Projects/Aslan%20Industries/logistics-optimiser1/.github/workflows/ci.yml)):
+Every push and pull request runs the automated **GitHub Actions CI** workflow ([.github/workflows/ci.yml](.github/workflows/ci.yml)):
 
 ```powershell
 # 1. C++ Native Unit Tests (16/16 passing)
@@ -155,6 +155,13 @@ python -m pytest backend/api/tests -v
 # 4. Frontend TypeScript & Vite Production Build
 npm run build --prefix frontend
 ```
+
+---
+
+## 🌐 Deployment (Render Docker + Cloudflare Pages)
+
+* **Backend (Render)**: Deployed via [render.yaml](render.yaml) using the multi-stage [Dockerfile](Dockerfile) (`runtime: docker`), which compiles `logistics_engine.*.so` natively on Linux, pre-trains the ML ETA model, and binds Uvicorn to `$PORT`.
+* **Frontend (Cloudflare Pages / Static)**: Build `frontend/` with `npm run build` (output `dist/`) and set `VITE_API_BASE_URL` to your Render service URL.
 
 ---
 
