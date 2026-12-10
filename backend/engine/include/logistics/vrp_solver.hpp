@@ -18,12 +18,17 @@ namespace logistics {
 
 enum class RoutingStrategy {
     GREEDY_ONLY,
-    GREEDY_2OPT
+    GREEDY_2OPT,
+    METAHEURISTIC
 };
 
 struct SolverConfig {
     RoutingStrategy strategy = RoutingStrategy::GREEDY_2OPT;
     int    max_2opt_iterations = 100;   // per route
+    int    sa_iterations       = 2500;  // base SA iterations (scales with N)
+    double time_budget_ms      = 0.0;   // optional wall-clock time budget (0 = iteration cap)
+    double sa_initial_temp     = 50.0;
+    double sa_cooling_rate     = 0.997;
     bool   enable_load_balance = true;
     bool   respect_time_windows = true;
     bool   verbose             = false;
@@ -50,6 +55,8 @@ private:
     void held_karp(Route& route, const VRPProblem& prob, const Vehicle* vehicle = nullptr);
 
     void load_balance(VRPSolution& sol, const VRPProblem& prob);
+    void simulated_annealing(VRPSolution& sol, const VRPProblem& prob);
+    void insert_unserved(VRPSolution& sol, std::vector<NodeId>& unvisited, const VRPProblem& prob);
 
     // ── Helpers ───────────────────────────────────────────────────────────
     double route_cost(const Route& r) const;

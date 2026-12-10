@@ -1,6 +1,9 @@
 #include <logistics/vrp_solver.hpp>
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <unordered_set>
 #include <numeric>
@@ -121,17 +124,20 @@ void VRPSolver::verify_route_feasibility(Route& r, const Vehicle& v, const VRPPr
 
 bool VRPSolver::check_time_window(const Route& r, const VRPProblem& prob) const {
     (void)prob;
-    double clock = 0.0;
+    if (r.stops.empty()) return true;
+
+    double clock = graph_.node(r.stops.front()).time_window_open;
     for (std::size_t i = 0; i + 1 < r.stops.size(); ++i) {
         NodeId a = r.stops[i], b = r.stops[i + 1];
         Cost time_ab = dm_.get_time(a, b);
         if (time_ab >= INF) return false;
-        clock += time_ab;
-        clock += graph_.node(b).service_time_min;
 
+        double arrival = clock + time_ab;
         const Node& nb = graph_.node(b);
-        if (clock < nb.time_window_open)  clock = nb.time_window_open;
-        if (clock > nb.time_window_close) return false;
+        if (arrival > nb.time_window_close + 1e-6) return false;
+
+        double service_start = std::max(arrival, nb.time_window_open);
+        clock = service_start + nb.service_time_min;
     }
     return true;
 }
@@ -512,6 +518,330 @@ void VRPSolver::load_balance(VRPSolution& sol, const VRPProblem& prob) {
     }
 }
 
+// ─── Insert Unserved Customers (Cheapest Feasible Insertion) ─────────────────
+
+void VRPSolver::insert_unserved(VRPSolution& sol, std::vector<NodeId>& unvisited, const VRPProblem& prob) {
+    if (unvisited.empty()) return;
+
+    // Track used vehicles
+    std::unordered_set<VehicleId> used_vehicles;
+    for (const auto& r : sol.routes) {
+        used_vehicles.insert(r.vehicle_id);
+    }
+
+    bool inserted_any = true;
+    while (inserted_any && !unvisited.empty()) {
+        inserted_any = false;
+
+        for (auto it = unvisited.begin(); it != unvisited.end();) {
+            NodeId cust = *it;
+            double demand = graph_.node(cust).demand;
+
+            int best_route_idx = -1;
+            int best_pos = -1;
+            Cost best_delta = INF;
+
+            // 1. Try inserting into existing routes
+            for (int r_idx = 0; r_idx < (int)sol.routes.size(); ++r_idx) {
+                const Route& r = sol.routes[r_idx];
+                const Vehicle* v = find_vehicle(prob, r.vehicle_id);
+                if (!v || r.load + demand > v->capacity + 1e-6) continue;
+
+                int max_pos = prob.return_to_depot ? (int)r.stops.size() - 1 : (int)r.stops.size();
+                for (int pos = 1; pos <= max_pos; ++pos) {
+                    Route cand = r;
+                    cand.stops.insert(cand.stops.begin() + pos, cust);
+                    verify_route_feasibility(cand, *v, prob);
+                    if (cand.feasible) {
+                        Cost delta = cand.total_cost - r.total_cost;
+                        if (delta < best_delta) {
+                            best_delta = delta;
+                            best_route_idx = r_idx;
+                            best_pos = pos;
+                        }
+                    }
+                }
+            }
+
+            if (best_route_idx != -1) {
+                Route& target = sol.routes[best_route_idx];
+                const Vehicle* v = find_vehicle(prob, target.vehicle_id);
+                target.stops.insert(target.stops.begin() + best_pos, cust);
+                if (v) verify_route_feasibility(target, *v, prob);
+                it = unvisited.erase(it);
+                inserted_any = true;
+                continue;
+            }
+
+            // 2. Try spawning a route on an unused vehicle
+            bool spawned = false;
+            for (const Vehicle& v : prob.vehicles) {
+                if (used_vehicles.count(v.id)) continue;
+                if (demand > v.capacity + 1e-6) continue;
+
+                Route cand;
+                cand.vehicle_id = v.id;
+                cand.stops.push_back(v.depot_id);
+                cand.stops.push_back(cust);
+                if (prob.return_to_depot) cand.stops.push_back(v.depot_id);
+                verify_route_feasibility(cand, v, prob);
+                if (cand.feasible) {
+                    used_vehicles.insert(v.id);
+                    sol.routes.push_back(std::move(cand));
+                    it = unvisited.erase(it);
+                    inserted_any = true;
+                    spawned = true;
+                    break;
+                }
+            }
+            if (!spawned) {
+                ++it;
+            }
+        }
+    }
+    sol.unserved_customers = static_cast<int>(unvisited.size());
+}
+
+// ─── Algorithmic Phase 4: Metaheuristic (Simulated Annealing) ──────────────────
+//
+// Paradigm: Metaheuristic Local Search (Relocate + Swap + Intra-Route 2-Opt)
+// Escapes local minima using Metropolis acceptance criterion exp(-delta / T).
+
+void VRPSolver::simulated_annealing(VRPSolution& sol, const VRPProblem& prob) {
+    if (sol.routes.empty()) return;
+
+    // Hierarchical Solomon objective: minimize vehicle count first, then route cost
+    constexpr double VEHICLE_PENALTY = 1000.0;
+    auto compute_total_obj = [&](const VRPSolution& s) -> double {
+        double c = 0.0;
+        for (const auto& r : s.routes) c += r.total_cost;
+        c += VEHICLE_PENALTY * static_cast<double>(s.routes.size());
+        return c;
+    };
+
+    auto try_eliminate_smallest_route = [&](VRPSolution& s) -> bool {
+        if (s.routes.size() <= 1) return false;
+        // Find route with fewest customers
+        int smallest_idx = -1;
+        std::size_t min_stops = std::numeric_limits<std::size_t>::max();
+        for (int i = 0; i < (int)s.routes.size(); ++i) {
+            if (s.routes[i].stops.size() < min_stops) {
+                min_stops = s.routes[i].stops.size();
+                smallest_idx = i;
+            }
+        }
+        if (smallest_idx == -1) return false;
+
+        VRPSolution trial = s;
+        Route victim = trial.routes[smallest_idx];
+        trial.routes.erase(trial.routes.begin() + smallest_idx);
+
+        for (NodeId sid : victim.stops) {
+            if (graph_.node(sid).type != NodeType::CUSTOMER) continue;
+            double demand = graph_.node(sid).demand;
+            int best_r = -1;
+            int best_pos = -1;
+            Cost best_delta = INF;
+
+            for (int r_idx = 0; r_idx < (int)trial.routes.size(); ++r_idx) {
+                const Route& r = trial.routes[r_idx];
+                const Vehicle* v = find_vehicle(prob, r.vehicle_id);
+                if (!v || r.load + demand > v->capacity + 1e-6) continue;
+                int max_pos = prob.return_to_depot ? (int)r.stops.size() - 1 : (int)r.stops.size();
+                for (int pos = 1; pos <= max_pos; ++pos) {
+                    Route cand = r;
+                    cand.stops.insert(cand.stops.begin() + pos, sid);
+                    verify_route_feasibility(cand, *v, prob);
+                    if (cand.feasible) {
+                        Cost delta = cand.total_cost - r.total_cost;
+                        if (delta < best_delta) {
+                            best_delta = delta;
+                            best_r = r_idx;
+                            best_pos = pos;
+                        }
+                    }
+                }
+            }
+            if (best_r == -1) return false; // cannot eliminate this route
+            Route& target = trial.routes[best_r];
+            const Vehicle* tv = find_vehicle(prob, target.vehicle_id);
+            target.stops.insert(target.stops.begin() + best_pos, sid);
+            if (tv) verify_route_feasibility(target, *tv, prob);
+        }
+
+        s = std::move(trial);
+        return true;
+    };
+
+    try_eliminate_smallest_route(sol);
+
+    VRPSolution current = sol;
+    VRPSolution best = sol;
+    double current_obj = compute_total_obj(current);
+    double best_obj = current_obj;
+
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<double> prob_dist(0.0, 1.0);
+
+    int scaled_iters = std::max(cfg_.sa_iterations, 150 * static_cast<int>(prob.customers.size()));
+    bool use_time_budget = cfg_.time_budget_ms > 0.0;
+    int max_iters = use_time_budget ? 1000000 : scaled_iters;
+    double cooling = use_time_budget
+        ? cfg_.sa_cooling_rate
+        : std::pow(0.05 / std::max(1.0, cfg_.sa_initial_temp), 1.0 / std::max(1, scaled_iters));
+
+    double temp = cfg_.sa_initial_temp;
+    auto t_start = std::chrono::steady_clock::now();
+
+    for (int iter = 0; iter < max_iters; ++iter) {
+        if (use_time_budget && (iter & 31) == 0) {
+            double elapsed_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t_start
+            ).count();
+            if (elapsed_ms >= cfg_.time_budget_ms) break;
+        }
+        if (!use_time_budget && temp <= 0.05) break;
+        if (current.routes.empty()) break;
+
+        if ((iter % 150) == 75 && current.routes.size() >= 2) {
+            if (try_eliminate_smallest_route(current)) {
+                current_obj = compute_total_obj(current);
+                if (current_obj < best_obj - 1e-6) {
+                    best_obj = current_obj;
+                    best = current;
+                }
+                continue;
+            }
+        }
+
+        int num_routes = static_cast<int>(current.routes.size());
+        int move_type = (num_routes >= 2) ? static_cast<int>(rng() % 3) : 2;
+
+        if (move_type == 0 && num_routes >= 2) {
+            // Inter-route Relocate: move 1 customer from route a to route b
+            int a = static_cast<int>(rng() % num_routes);
+            int b = static_cast<int>(rng() % num_routes);
+            if (a == b) continue;
+
+            Route& ra = current.routes[a];
+            Route& rb = current.routes[b];
+            int a_end = prob.return_to_depot ? (int)ra.stops.size() - 2 : (int)ra.stops.size() - 1;
+            if (a_end < 1) continue;
+
+            int p = 1 + static_cast<int>(rng() % a_end);
+            NodeId cust = ra.stops[p];
+            if (graph_.node(cust).type != NodeType::CUSTOMER) continue;
+
+            const Vehicle* va = find_vehicle(prob, ra.vehicle_id);
+            const Vehicle* vb = find_vehicle(prob, rb.vehicle_id);
+            if (!va || !vb) continue;
+            if (rb.load + graph_.node(cust).demand > vb->capacity + 1e-6) continue;
+
+            int b_end = prob.return_to_depot ? (int)rb.stops.size() - 1 : (int)rb.stops.size();
+            int ins = 1 + static_cast<int>(rng() % b_end);
+
+            Route test_a = ra;
+            Route test_b = rb;
+            test_a.stops.erase(test_a.stops.begin() + p);
+            test_b.stops.insert(test_b.stops.begin() + ins, cust);
+
+            verify_route_feasibility(test_a, *va, prob);
+            verify_route_feasibility(test_b, *vb, prob);
+            if (!test_a.feasible || !test_b.feasible) continue;
+
+            bool empties_a = (test_a.stops.size() <= (prob.return_to_depot ? 2u : 1u));
+            double delta = (test_a.total_cost + test_b.total_cost) - (ra.total_cost + rb.total_cost);
+            if (empties_a) delta -= VEHICLE_PENALTY;
+
+            if (delta < -1e-6 || prob_dist(rng) < std::exp(-delta / std::max(0.05, temp))) {
+                ra = std::move(test_a);
+                rb = std::move(test_b);
+                if (empties_a) {
+                    current.routes.erase(current.routes.begin() + a);
+                }
+                current_obj = compute_total_obj(current);
+                if (current_obj < best_obj - 1e-6) {
+                    best_obj = current_obj;
+                    best = current;
+                }
+            }
+        } else if (move_type == 1 && num_routes >= 2) {
+            // Inter-route Swap: swap 1 customer between route a and route b
+            int a = static_cast<int>(rng() % num_routes);
+            int b = static_cast<int>(rng() % num_routes);
+            if (a == b) continue;
+
+            Route& ra = current.routes[a];
+            Route& rb = current.routes[b];
+            int a_end = prob.return_to_depot ? (int)ra.stops.size() - 2 : (int)ra.stops.size() - 1;
+            int b_end = prob.return_to_depot ? (int)rb.stops.size() - 2 : (int)rb.stops.size() - 1;
+            if (a_end < 1 || b_end < 1) continue;
+
+            int pa = 1 + static_cast<int>(rng() % a_end);
+            int pb = 1 + static_cast<int>(rng() % b_end);
+            NodeId ca = ra.stops[pa];
+            NodeId cb = rb.stops[pb];
+            if (graph_.node(ca).type != NodeType::CUSTOMER || graph_.node(cb).type != NodeType::CUSTOMER) continue;
+
+            const Vehicle* va = find_vehicle(prob, ra.vehicle_id);
+            const Vehicle* vb = find_vehicle(prob, rb.vehicle_id);
+            if (!va || !vb) continue;
+
+            Route test_a = ra;
+            Route test_b = rb;
+            std::swap(test_a.stops[pa], test_b.stops[pb]);
+
+            verify_route_feasibility(test_a, *va, prob);
+            verify_route_feasibility(test_b, *vb, prob);
+            if (!test_a.feasible || !test_b.feasible) continue;
+
+            double delta = (test_a.total_cost + test_b.total_cost) - (ra.total_cost + rb.total_cost);
+            if (delta < -1e-6 || prob_dist(rng) < std::exp(-delta / std::max(0.05, temp))) {
+                ra = std::move(test_a);
+                rb = std::move(test_b);
+                current_obj = compute_total_obj(current);
+                if (current_obj < best_obj - 1e-6) {
+                    best_obj = current_obj;
+                    best = current;
+                }
+            }
+        } else {
+            // Intra-route 2-Opt reversal move
+            int a = static_cast<int>(rng() % num_routes);
+            Route& ra = current.routes[a];
+            int a_end = prob.return_to_depot ? (int)ra.stops.size() - 2 : (int)ra.stops.size() - 1;
+            if (a_end < 2) continue;
+
+            int i = 1 + static_cast<int>(rng() % a_end);
+            int j = 1 + static_cast<int>(rng() % a_end);
+            if (i == j) continue;
+            if (i > j) std::swap(i, j);
+
+            const Vehicle* va = find_vehicle(prob, ra.vehicle_id);
+            if (!va) continue;
+
+            Route test_a = ra;
+            std::reverse(test_a.stops.begin() + i, test_a.stops.begin() + j + 1);
+            verify_route_feasibility(test_a, *va, prob);
+            if (!test_a.feasible) continue;
+
+            double delta = test_a.total_cost - ra.total_cost;
+            if (delta < -1e-6 || prob_dist(rng) < std::exp(-delta / std::max(0.05, temp))) {
+                ra = std::move(test_a);
+                current_obj = compute_total_obj(current);
+                if (current_obj < best_obj - 1e-6) {
+                    best_obj = current_obj;
+                    best = current;
+                }
+            }
+        }
+
+        temp *= cooling;
+    }
+
+    sol = std::move(best);
+}
+
 // ─── Main Solve ──────────────────────────────────────────────────────────────
 
 VRPSolution VRPSolver::solve(const VRPProblem& prob) {
@@ -537,6 +867,40 @@ VRPSolution VRPSolver::solve(const VRPProblem& prob) {
 
         if (cfg_.enable_load_balance && sol.routes.size() > 1) {
             load_balance(sol, prob);
+        }
+    }
+    else if (cfg_.strategy == RoutingStrategy::METAHEURISTIC) {
+        sol.algorithm_used = "Simulated Annealing + 2-Opt + Held-Karp DP (Metaheuristic)";
+
+        if (sol.unserved_customers > 0) {
+            std::unordered_set<NodeId> served;
+            for (const auto& r : sol.routes) {
+                for (NodeId sid : r.stops) {
+                    if (graph_.node(sid).type == NodeType::CUSTOMER) served.insert(sid);
+                }
+            }
+            std::vector<NodeId> unvisited;
+            for (NodeId cid : prob.customers) {
+                if (!served.count(cid)) unvisited.push_back(cid);
+            }
+            insert_unserved(sol, unvisited, prob);
+        }
+
+        for (Route& r : sol.routes) {
+            const Vehicle* v = find_vehicle(prob, r.vehicle_id);
+            two_opt(r, prob);
+            held_karp(r, prob, v);
+        }
+        if (cfg_.enable_load_balance && sol.routes.size() > 1) {
+            load_balance(sol, prob);
+        }
+
+        simulated_annealing(sol, prob);
+
+        for (Route& r : sol.routes) {
+            const Vehicle* v = find_vehicle(prob, r.vehicle_id);
+            two_opt(r, prob);
+            held_karp(r, prob, v);
         }
     }
 

@@ -323,6 +323,57 @@ TEST_CASE("VRP: Empty vehicle or customer list throws std::invalid_argument") {
     ASSERT_THROWS(solver.solve(no_customers), std::invalid_argument);
 }
 
+TEST_CASE("VRPTW: Enforces arrival time windows, waiting, and service durations") {
+    Graph g;
+    // Depot 0: open [0, 200], service 0
+    g.add_node({0, "Depot", NodeType::DEPOT, 0.0, 0.0, 0.0, 0.0, 0.0, 200.0, 0.0});
+    // Customer 1: window [40, 60], service 20 min
+    g.add_node({1, "Cust1", NodeType::CUSTOMER, 0.1, 0.0, 10.0, 0.0, 40.0, 60.0, 20.0});
+    // Customer 2: window [70, 90], service 10 min
+    g.add_node({2, "Cust2", NodeType::CUSTOMER, 0.2, 0.0, 10.0, 0.0, 70.0, 90.0, 10.0});
+
+    g.add_edge({0, 0, 1, 10.0, 15.0, 1.0, true});
+    g.add_edge({1, 1, 2, 10.0, 15.0, 1.0, true});
+    g.add_edge({2, 0, 2, 20.0, 30.0, 1.0, true});
+
+    VRPProblem prob;
+    prob.depots = {0};
+    prob.customers = {1, 2};
+    prob.vehicles.push_back({0, "Van", 0, 100.0, 500.0});
+
+    SolverConfig cfg;
+    cfg.strategy = RoutingStrategy::GREEDY_2OPT;
+    cfg.respect_time_windows = true;
+
+    VRPSolver solver(g, cfg);
+    VRPSolution sol = solver.solve(prob);
+
+    // Depot -> Cust1 (arrives 15, waits until 40, finishes service 60) -> Cust2 (arrives 75 <= 90, finishes 85) -> Depot (arrives 115 <= 200)
+    ASSERT_TRUE(sol.is_complete());
+    ASSERT_EQ(sol.routes.size(), 1u);
+    ASSERT_TRUE(sol.routes[0].feasible);
+}
+
+TEST_CASE("VRP: Metaheuristic (Simulated Annealing) matches or improves upon Greedy") {
+    Graph g = create_test_graph();
+    VRPProblem prob;
+    prob.depots = {0};
+    prob.customers = {2, 3, 4, 5};
+    prob.vehicles.push_back({0, "Truck-1", 0, 80.0, 300.0});
+    prob.vehicles.push_back({1, "Truck-2", 0, 80.0, 300.0});
+
+    SolverConfig g_cfg;
+    g_cfg.strategy = RoutingStrategy::GREEDY_ONLY;
+    VRPSolution g_sol = VRPSolver(g, g_cfg).solve(prob);
+
+    SolverConfig sa_cfg;
+    sa_cfg.strategy = RoutingStrategy::METAHEURISTIC;
+    VRPSolution sa_sol = VRPSolver(g, sa_cfg).solve(prob);
+
+    ASSERT_TRUE(sa_sol.is_complete());
+    ASSERT_TRUE(sa_sol.total_distance_km <= g_sol.total_distance_km + 1e-6);
+}
+
 int main() {
     return ::tdd::TestRegistry::instance().run_all();
 }

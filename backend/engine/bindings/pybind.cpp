@@ -177,12 +177,17 @@ PYBIND11_MODULE(logistics_engine, m) {
     py::enum_<RoutingStrategy>(m, "RoutingStrategy")
         .value("GREEDY_ONLY", RoutingStrategy::GREEDY_ONLY)
         .value("GREEDY_2OPT", RoutingStrategy::GREEDY_2OPT)
+        .value("METAHEURISTIC", RoutingStrategy::METAHEURISTIC)
         .export_values();
 
     py::class_<SolverConfig>(m, "SolverConfig")
         .def(py::init<>())
         .def_readwrite("strategy", &SolverConfig::strategy)
         .def_readwrite("max_2opt_iterations", &SolverConfig::max_2opt_iterations)
+        .def_readwrite("sa_iterations", &SolverConfig::sa_iterations)
+        .def_readwrite("time_budget_ms", &SolverConfig::time_budget_ms)
+        .def_readwrite("sa_initial_temp", &SolverConfig::sa_initial_temp)
+        .def_readwrite("sa_cooling_rate", &SolverConfig::sa_cooling_rate)
         .def_readwrite("enable_load_balance", &SolverConfig::enable_load_balance)
         .def_readwrite("respect_time_windows", &SolverConfig::respect_time_windows)
         .def_readwrite("verbose", &SolverConfig::verbose);
