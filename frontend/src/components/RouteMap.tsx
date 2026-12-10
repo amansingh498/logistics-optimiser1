@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Node, Vehicle, VRPSolution, RouteGeometry, TurnStep } from '../types';
+import { Route as RouteIcon, Minus, Loader2, Navigation, X, CornerDownRight } from 'lucide-react';
+import { Node, Vehicle, VRPSolution, RouteGeometry } from '../types';
 import { getVehicleColor } from '../utils/vehicleColors';
 import { fetchRoutesGeometry } from '../api/logistics';
 
@@ -21,32 +22,20 @@ function markerIcon(node: Node, stopBadge?: { text: string; color: string }) {
   if (stopBadge) {
     return L.divIcon({
       className: `${markerClass(node.type)} sequence-marker`,
-      html: `<span style="background: ${stopBadge.color}; border: 2px solid #ffffff; box-shadow: 0 3px 8px rgba(0,0,0,0.35); font-weight: 800;">${stopBadge.text}</span>`,
-      iconSize: [30, 30],
-      iconAnchor: [15, 15],
-      popupAnchor: [0, -15],
+      html: `<span style="background: ${stopBadge.color}; border: 2px solid #ffffff; box-shadow: 0 2px 6px rgba(0,0,0,0.35); font-weight: 700;">${stopBadge.text}</span>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      popupAnchor: [0, -14],
     });
   }
 
   return L.divIcon({
     className: markerClass(node.type),
     html: `<span>${node.type === 'DEPOT' ? 'D' : node.type === 'WAREHOUSE' ? 'W' : 'C'}</span>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    popupAnchor: [0, -14],
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    popupAnchor: [0, -13],
   });
-}
-
-function getManeuverIcon(type?: string): string {
-  switch (type) {
-    case 'turn': return '↷';
-    case 'depart': return '🛫';
-    case 'arrive': return '📍';
-    case 'continue': return '↑';
-    case 'roundabout': return '↻';
-    case 'straight': return '→';
-    default: return '↳';
-  }
 }
 
 export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution }) => {
@@ -62,16 +51,14 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
   const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(null);
   const [showDirections, setShowDirections] = useState(false);
 
-  // Initialize Leaflet Map safely with cleanup, reliable tile provider, and ResizeObserver
   useEffect(() => {
     if (!containerRef.current) return;
 
-    // Clean up any stale leaflet ID or instance on the DOM container
     if (mapRef.current) {
       try {
         mapRef.current.remove();
-      } catch (e) {
-        console.warn('Error removing previous map instance:', e);
+      } catch {
+        // Ignore cleanup errors
       }
       mapRef.current = null;
     }
@@ -82,19 +69,14 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
     const map = L.map(containerRef.current, {
       zoomControl: true,
       scrollWheelZoom: true,
-    }).setView([28.6139, 77.209], 10);
+    }).setView([28.6139, 77.209], 11);
 
-    // Canonical OpenStreetMap raster tiles - 100% free, zero API key required
-    const primaryTileLayer = L.tileLayer(
-      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        crossOrigin: true,
-      }
-    );
+    const primaryTileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors',
+      crossOrigin: true,
+    });
 
-    // Automatic fallback if standard tile endpoint fails
     primaryTileLayer.on('tileerror', (errorEvent: any) => {
       const tile = errorEvent.tile as HTMLImageElement;
       if (tile && !tile.dataset.retried) {
@@ -111,33 +93,25 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
     layersRef.current = layers;
     setMapInstance(map);
 
-    // Observe container resizing (e.g. switching between Landing and Workspace, or toggling sidebars)
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
       resizeObserver = new ResizeObserver(() => {
-        if (mapRef.current) {
-          mapRef.current.invalidateSize();
-        }
+        if (mapRef.current) mapRef.current.invalidateSize();
       });
       resizeObserver.observe(containerRef.current);
     }
 
-    // Delayed size invalidations to ensure full layout stabilization
     const t1 = window.setTimeout(() => map.invalidateSize(), 50);
-    const t2 = window.setTimeout(() => map.invalidateSize(), 200);
-    const t3 = window.setTimeout(() => map.invalidateSize(), 600);
+    const t2 = window.setTimeout(() => map.invalidateSize(), 250);
 
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
-      window.clearTimeout(t3);
-      if (resizeObserver) {
-        resizeObserver.disconnect();
-      }
+      if (resizeObserver) resizeObserver.disconnect();
       try {
         map.remove();
-      } catch (e) {
-        console.warn('Error during map unmount:', e);
+      } catch {
+        // Ignore cleanup errors
       }
       mapRef.current = null;
       layersRef.current = null;
@@ -148,7 +122,6 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
     };
   }, []);
 
-  // Fetch true road geometry from OSRM whenever solution or routingMode changes
   useEffect(() => {
     if (!solution || solution.routes.length === 0) {
       setRoutesGeometry(null);
@@ -181,10 +154,9 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
           setGeometryError(res.warnings[0]);
         }
       })
-      .catch((err) => {
+      .catch(() => {
         if (!isMounted) return;
-        console.warn('Could not fetch road geometries, rendering fallback:', err);
-        setGeometryError('Road network service unavailable; falling back to direct paths.');
+        setGeometryError('Road geometry unavailable; rendering direct paths.');
       })
       .finally(() => {
         if (isMounted) setLoadingGeometry(false);
@@ -195,7 +167,6 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
     };
   }, [solution, nodes, routingMode]);
 
-  // Render Map Layers: Markers, Sequenced Badges, Polylines
   useEffect(() => {
     if (!mapInstance || !layersRef.current) return;
     const map = mapInstance;
@@ -203,14 +174,11 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
 
     layers.clearLayers();
 
-    const validNodes = nodes.filter(
-      (node) => Number.isFinite(node.lat) && Number.isFinite(node.lon)
-    );
+    const validNodes = nodes.filter((node) => Number.isFinite(node.lat) && Number.isFinite(node.lon));
     const nodeById = new Map(validNodes.map((node) => [node.id, node]));
     const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
     const bounds = L.latLngBounds([]);
 
-    // Map stop sequence badges per node
     const stopBadges = new Map<number, { text: string; color: string; order: number; vehicleName: string }>();
 
     if (solution) {
@@ -222,87 +190,60 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
         route.stops.forEach((stopId, idx) => {
           const node = nodeById.get(stopId);
           if (!node) return;
-
-          let badgeText = `${idx}`;
-          if (idx === 0 || (idx === route.stops.length - 1 && node.type === 'DEPOT')) {
-            badgeText = 'D';
-          }
-
+          const badgeText = idx === 0 || (idx === route.stops.length - 1 && node.type === 'DEPOT') ? 'D' : `${idx}`;
           if (!stopBadges.has(stopId) || stopBadges.get(stopId)!.text === 'D') {
-            stopBadges.set(stopId, {
-              text: badgeText,
-              color,
-              order: idx,
-              vehicleName: vName,
-            });
+            stopBadges.set(stopId, { text: badgeText, color, order: idx, vehicleName: vName });
           }
         });
       });
     }
 
-    // Render node markers
     validNodes.forEach((node) => {
       const latLng: L.LatLngExpression = [node.lat, node.lon];
       bounds.extend(latLng);
-
       const badge = stopBadges.get(node.id);
       const marker = L.marker(latLng, { icon: markerIcon(node, badge) });
 
       let popupHtml = `
-        <div style="font-family: inherit; font-size: 0.85rem; line-height: 1.4;">
-          <strong style="font-size: 0.95rem; display: block; margin-bottom: 4px;">${node.name}</strong>
-          <div><strong>Type:</strong> ${node.type}</div>
-          <div><strong>Coordinates:</strong> ${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}</div>
+        <div style="font-family: inherit; font-size: 12px; line-height: 1.4;">
+          <strong style="font-size: 13px; display: block; margin-bottom: 3px;">${node.name}</strong>
+          <div>Type: ${node.type}</div>
+          <div>Coords: ${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}</div>
       `;
-
       if (node.type === 'CUSTOMER') {
-        popupHtml += `<div><strong>Demand:</strong> ${node.demand.toFixed(0)} units</div>`;
+        popupHtml += `<div>Demand: ${node.demand.toFixed(0)} units</div>`;
       }
-
       if (badge && badge.text !== 'D') {
-        popupHtml += `
-          <div style="margin-top: 6px; padding: 4px 6px; background: rgba(0,0,0,0.06); border-radius: 4px; border-left: 3px solid ${badge.color};">
-            <strong>Stop Sequence:</strong> #${badge.order}<br/>
-            <strong>Vehicle:</strong> ${badge.vehicleName}
-          </div>
-        `;
+        popupHtml += `<div style="margin-top: 4px; font-weight: 600;">Stop #${badge.order} (${badge.vehicleName})</div>`;
       }
-
       popupHtml += `</div>`;
       marker.bindPopup(popupHtml).addTo(layers);
     });
 
-    // Render Routes (Road Geometry or Straight Fallback)
     if (solution) {
       solution.routes.forEach((route) => {
         const color = getVehicleColor(route.vehicle_id);
         const vehicle = vehicleById.get(route.vehicle_id);
         const isSelected = selectedVehicleId === null || selectedVehicleId === route.vehicle_id;
-        const opacity = isSelected ? (route.feasible ? 0.95 : 0.6) : 0.25;
-        const weight = isSelected ? 5 : 3;
+        const opacity = isSelected ? (route.feasible ? 0.92 : 0.55) : 0.22;
+        const weight = isSelected ? 4 : 2.5;
 
-        // Try getting road geometry coordinates
         const geo = routesGeometry?.find((g) => g.vehicle_id === route.vehicle_id);
-        let polylineCoords: L.LatLngExpression[] = [];
-
-        if (routingMode === 'road' && geo && geo.coordinates.length > 0) {
-          polylineCoords = geo.coordinates as L.LatLngExpression[];
-        } else {
-          // Straight line fallback between stops
-          polylineCoords = route.stops
-            .map((stopId) => nodeById.get(stopId))
-            .filter((node): node is Node => Boolean(node))
-            .map((node) => [node.lat, node.lon] as L.LatLngExpression);
-        }
+        const polylineCoords: L.LatLngExpression[] =
+          routingMode === 'road' && geo && geo.coordinates.length > 0
+            ? (geo.coordinates as L.LatLngExpression[])
+            : route.stops
+                .map((stopId) => nodeById.get(stopId))
+                .filter((node): node is Node => Boolean(node))
+                .map((node) => [node.lat, node.lon] as L.LatLngExpression);
 
         if (polylineCoords.length < 2) return;
 
-        // Casing / Glow background polyline for contrast
         if (isSelected) {
           L.polyline(polylineCoords, {
             color: '#ffffff',
-            weight: weight + 3,
-            opacity: 0.8,
+            weight: weight + 2.5,
+            opacity: 0.75,
             lineCap: 'round',
             lineJoin: 'round',
           }).addTo(layers);
@@ -316,21 +257,15 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
           lineJoin: 'round',
         });
 
-        const providerLabel = geo?.provider === 'osrm' ? 'Turn-by-turn Road Route' : 'Direct Line';
         const routeDistance = geo?.distance_km ?? route.total_distance_km ?? 0;
-        const routeDuration = geo?.duration_min ?? route.total_time_min ?? (routeDistance * 1.5);
+        const routeDuration = geo?.duration_min ?? route.total_time_min ?? routeDistance * 1.5;
 
         polyline.bindPopup(`
-          <div style="font-family: inherit; font-size: 0.85rem; line-height: 1.4;">
-            <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px;">
-              <span style="display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: ${color};"></span>
-              <strong style="font-size: 0.95rem; color: ${color};">${vehicle?.name || `Vehicle ${route.vehicle_id}`}</strong>
-            </div>
-            <div><strong>Road Type:</strong> ${providerLabel}</div>
-            <div><strong>Distance:</strong> ${routeDistance.toFixed(1)} km</div>
-            <div><strong>Est. Time:</strong> ${routeDuration.toFixed(0)} min</div>
-            <div><strong>Capacity Utilization:</strong> ${(route.load ?? 0).toFixed(0)} / ${vehicle?.capacity || '?'} (${(((route.load ?? 0) / (vehicle?.capacity || 1)) * 100).toFixed(0)}%)</div>
-            <div><strong>Status:</strong> <span style="color: ${route.feasible ? 'var(--success, #16a34a)' : 'var(--error, #dc2626)'}">${route.feasible ? 'Feasible' : 'Infeasible (Over range/capacity)'}</span></div>
+          <div style="font-family: inherit; font-size: 12px; line-height: 1.45;">
+            <strong style="color: ${color};">${vehicle?.name || `Vehicle ${route.vehicle_id}`}</strong>
+            <div>Distance: ${routeDistance.toFixed(1)} km</div>
+            <div>Est. Time: ${routeDuration.toFixed(0)} min</div>
+            <div>Load: ${(route.load ?? 0).toFixed(0)} / ${vehicle?.capacity || '?'}</div>
           </div>
         `);
 
@@ -344,7 +279,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
     }
 
     if (bounds.isValid()) {
-      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
+      map.fitBounds(bounds, { padding: [44, 44], maxZoom: 14 });
     }
 
     window.setTimeout(() => map.invalidateSize(), 0);
@@ -356,44 +291,40 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
 
   return (
     <div className="route-map-shell">
-      <div className="route-map-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <h2>Route Map</h2>
-          {/* Mode Switch: Road Geometry vs Straight Line */}
-          <div className="route-mode-toggle" style={{ pointerEvents: 'auto' }}>
-            <button
-              className={`mode-btn ${routingMode === 'road' ? 'active' : ''}`}
-              onClick={() => setRoutingMode('road')}
-              title="Snap routes to actual road network using OSRM"
-            >
-              🛣️ Road Paths
-            </button>
-            <button
-              className={`mode-btn ${routingMode === 'straight' ? 'active' : ''}`}
-              onClick={() => setRoutingMode('straight')}
-              title="Draw direct Euclidean connections"
-            >
-              📏 Direct Lines
-            </button>
-          </div>
+      <div className="map-overlay-bar">
+        <div className="map-segmented">
+          <button
+            type="button"
+            className={`map-seg-btn ${routingMode === 'road' ? 'active' : ''}`}
+            onClick={() => setRoutingMode('road')}
+          >
+            <RouteIcon size={13} /> Road Paths
+          </button>
+          <button
+            type="button"
+            className={`map-seg-btn ${routingMode === 'straight' ? 'active' : ''}`}
+            onClick={() => setRoutingMode('straight')}
+          >
+            <Minus size={13} /> Direct Lines
+          </button>
           {loadingGeometry && (
-            <span className="route-geo-loading" style={{ pointerEvents: 'auto' }}>
-              <span className="spinner-mini"></span> Loading road paths...
+            <span className="map-seg-btn" style={{ cursor: 'default' }}>
+              <Loader2 size={13} className="spin" /> Loading
             </span>
           )}
         </div>
 
-        {/* Legend */}
-        <div className="route-map-legend">
-          <span><i className="legend-dot depot"></i>Depot</span>
-          <span><i className="legend-dot warehouse"></i>Warehouse</span>
-          <span><i className="legend-dot customer"></i>Customer</span>
-          {solution?.routes.map((route) => {
+        <div className="map-legend-pill">
+          <span className="legend-item"><i className="legend-dot depot" />Depot</span>
+          <span className="legend-item"><i className="legend-dot warehouse" />Warehouse</span>
+          <span className="legend-item"><i className="legend-dot customer" />Customer</span>
+          {solution?.routes.slice(0, 8).map((route) => {
             const vehicle = vehicles.find((item) => item.id === route.vehicle_id);
             const isSelected = selectedVehicleId === route.vehicle_id;
             return (
               <span
                 key={route.vehicle_id}
+                className="legend-item"
                 onClick={() => {
                   if (selectedVehicleId === route.vehicle_id) {
                     setSelectedVehicleId(null);
@@ -405,54 +336,46 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
                 }}
                 style={{
                   cursor: 'pointer',
-                  padding: '2px 6px',
-                  borderRadius: '4px',
-                  background: isSelected ? 'rgba(0,0,0,0.1)' : 'transparent',
-                  fontWeight: isSelected ? 800 : 600,
+                  fontWeight: isSelected ? 700 : 500,
+                  textDecoration: isSelected ? 'underline' : 'none',
                 }}
-                title="Click to inspect turn-by-turn directions"
               >
-                <i className="legend-line" style={{ background: getVehicleColor(route.vehicle_id) }}></i>
-                {vehicle?.name || `Vehicle ${route.vehicle_id}`}
+                <i className="legend-line" style={{ background: getVehicleColor(route.vehicle_id) }} />
+                {vehicle?.name || `V${route.vehicle_id}`}
               </span>
             );
           })}
         </div>
       </div>
 
-      {geometryError && (
-        <div className="route-map-alert">
-          ℹ️ {geometryError}
-        </div>
-      )}
+      {geometryError && <div className="route-map-alert">{geometryError}</div>}
 
-      {/* Main Leaflet Map Container */}
-      <div ref={containerRef} className="route-map"></div>
+      <div ref={containerRef} className="route-map" />
 
-      {/* Turn-by-Turn Directions Drawer */}
       {showDirections && activeRoute && (
         <div className="turn-directions-drawer">
           <div className="drawer-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span
-                className="vehicle-color-pill"
-                style={{ background: getVehicleColor(activeRoute.vehicle_id) }}
-              ></span>
-              <h3 style={{ margin: 0, fontSize: '0.95rem' }}>
-                {activeVehicle?.name || `Vehicle ${activeRoute.vehicle_id}`} Directions
-              </h3>
+              <Navigation size={14} color={getVehicleColor(activeRoute.vehicle_id)} />
+              <strong style={{ fontSize: '12px' }}>
+                {activeVehicle?.name || `Vehicle ${activeRoute.vehicle_id}`}
+              </strong>
             </div>
-            <button className="drawer-close-btn" onClick={() => setShowDirections(false)}>✕</button>
+            <button type="button" className="btn-remove" onClick={() => setShowDirections(false)}>
+              <X size={12} />
+            </button>
           </div>
 
-          <div className="drawer-metrics">
+          <div className="drawer-metrics tabular-nums">
             <div>
-              <span>Road Distance</span>
+              <span>Distance</span>
               <strong>{((activeGeometry?.distance_km ?? activeRoute.total_distance_km) || 0).toFixed(1)} km</strong>
             </div>
             <div>
-              <span>Travel Time</span>
-              <strong>{((activeGeometry?.duration_min ?? activeRoute.total_time_min) || ((activeGeometry?.distance_km ?? activeRoute.total_distance_km) * 1.5) || 0).toFixed(0)} min</strong>
+              <span>Duration</span>
+              <strong>
+                {((activeGeometry?.duration_min ?? activeRoute.total_time_min) || ((activeGeometry?.distance_km ?? activeRoute.total_distance_km) * 1.5) || 0).toFixed(0)} min
+              </strong>
             </div>
             <div>
               <span>Stops</span>
@@ -464,26 +387,29 @@ export const RouteMap: React.FC<RouteMapProps> = ({ nodes, vehicles, solution })
             {activeGeometry?.steps && activeGeometry.steps.length > 0 ? (
               activeGeometry.steps.map((step, idx) => (
                 <div key={idx} className="direction-step-item">
-                  <span className="step-icon">{getManeuverIcon(step.maneuver_type)}</span>
-                  <div className="step-content">
-                    <div className="step-instruction">{step.instruction}</div>
-                    <div className="step-meta">
-                      {step.distance_km > 0 && <span>{step.distance_km < 1 ? `${(step.distance_km * 1000).toFixed(0)} m` : `${step.distance_km.toFixed(1)} km`}</span>}
-                      {step.duration_min > 0 && <span>• {step.duration_min < 1 ? '< 1 min' : `${step.duration_min.toFixed(0)} min`}</span>}
+                  <CornerDownRight size={13} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--text-muted)' }} />
+                  <div>
+                    <div>{step.instruction}</div>
+                    <div className="step-meta tabular-nums">
+                      {step.distance_km > 0 &&
+                        (step.distance_km < 1 ? `${(step.distance_km * 1000).toFixed(0)} m` : `${step.distance_km.toFixed(1)} km`)}
+                      {step.duration_min > 0 &&
+                        ` · ${step.duration_min < 1 ? '< 1 min' : `${step.duration_min.toFixed(0)} min`}`}
                     </div>
                   </div>
                 </div>
               ))
             ) : (
-              <div style={{ padding: '16px', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                Turn-by-turn road steps not available for this route. Viewing direct stop sequence:
-                <ol style={{ paddingLeft: '20px', marginTop: '10px' }}>
-                  {activeRoute.stops.map((sid) => {
-                    const node = nodes.find((n) => n.id === sid);
-                    return <li key={sid} style={{ marginBottom: '4px' }}>{node?.name || `Stop ${sid}`} ({node?.type})</li>;
-                  })}
-                </ol>
-              </div>
+              <ol style={{ paddingLeft: '18px', margin: '8px 0', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                {activeRoute.stops.map((sid, idx) => {
+                  const node = nodes.find((n) => n.id === sid);
+                  return (
+                    <li key={`${sid}-${idx}`} style={{ marginBottom: '4px' }}>
+                      {node?.name || `Stop ${sid}`}
+                    </li>
+                  );
+                })}
+              </ol>
             )}
           </div>
         </div>

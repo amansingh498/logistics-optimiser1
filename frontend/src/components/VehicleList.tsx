@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
 import { Vehicle, Node } from '../types';
 
 interface VehicleListProps {
@@ -9,27 +10,23 @@ interface VehicleListProps {
 }
 
 export const VehicleList: React.FC<VehicleListProps> = ({ vehicles, nodes, onAdd, onRemove }) => {
-  const [isCollapsed, setIsCollapsed] = useState(false);
   const [newVehicle, setNewVehicle] = useState<Partial<Vehicle>>({
     name: '',
-    depot_id: nodes.find(n => n.type === 'DEPOT')?.id || 0,
-    capacity: 50,
+    depot_id: nodes.find((n) => n.type === 'DEPOT')?.id || 0,
+    capacity: 80,
     max_range_km: 300,
     speed_kmh: 60,
     cost_per_km: 1.0,
   });
 
-  const depots = nodes.filter(n => n.type === 'DEPOT');
+  const depots = nodes.filter((n) => n.type === 'DEPOT');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newVehicle.name?.trim() || newVehicle.depot_id === undefined) {
-      alert('Please provide a name and select a depot.');
-      return;
-    }
+    if (!newVehicle.name?.trim() || newVehicle.depot_id === undefined) return;
 
     const vehicle: Vehicle = {
-      id: Math.max(0, ...vehicles.map(v => v.id)) + 1,
+      id: Math.max(0, ...vehicles.map((v) => v.id)) + 1,
       name: newVehicle.name.trim(),
       depot_id: Number(newVehicle.depot_id),
       capacity: Number(newVehicle.capacity),
@@ -43,62 +40,83 @@ export const VehicleList: React.FC<VehicleListProps> = ({ vehicles, nodes, onAdd
   };
 
   return (
-    <section className="workspace-section">
-      <button className="section-toggle" type="button" onClick={() => setIsCollapsed(!isCollapsed)}>
-        <span>
-          <strong>Fleet</strong>
-          <small>Vehicles and depot assignment</small>
-        </span>
-        <span className={`toggle-icon ${!isCollapsed ? 'open' : ''}`}>v</span>
-      </button>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <form className="panel-card" onSubmit={handleSubmit}>
+        <div className="panel-card-title">Add Vehicle</div>
+        <div className="form-grid-2">
+          <div className="field-group">
+            <label>Vehicle Name</label>
+            <input
+              className="input-sm"
+              placeholder="e.g. Delhi Van 5"
+              value={newVehicle.name}
+              onChange={(e) => setNewVehicle({ ...newVehicle, name: e.target.value })}
+            />
+          </div>
+          <div className="field-group">
+            <label>Assigned Depot</label>
+            <select
+              className="select-sm"
+              value={newVehicle.depot_id}
+              onChange={(e) => setNewVehicle({ ...newVehicle, depot_id: Number(e.target.value) })}
+            >
+              {depots.length === 0 && <option value="">No depots available</option>}
+              {depots.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
 
-      <div className={`collapsible-content ${isCollapsed ? 'collapsed' : ''}`}>
-        <form className="node-form form-grid" onSubmit={handleSubmit}>
-          <input
-            placeholder="Vehicle name"
-            value={newVehicle.name}
-            onChange={e => setNewVehicle({ ...newVehicle, name: e.target.value })}
-          />
-          <select
-            value={newVehicle.depot_id}
-            onChange={e => setNewVehicle({ ...newVehicle, depot_id: Number(e.target.value) })}
-          >
-            {depots.length === 0 && <option value="">No depots available</option>}
-            {depots.map(d => (
-              <option key={d.id} value={d.id}>Start at {d.name}</option>
-            ))}
-          </select>
-          <input
-            type="number"
-            placeholder="Capacity"
-            value={newVehicle.capacity}
-            onChange={e => setNewVehicle({ ...newVehicle, capacity: Number(e.target.value) })}
-          />
-          <input
-            type="number"
-            placeholder="Max range km"
-            value={newVehicle.max_range_km}
-            onChange={e => setNewVehicle({ ...newVehicle, max_range_km: Number(e.target.value) })}
-          />
-          <button type="submit" className="btn-primary">Add Vehicle</button>
-        </form>
+        <div className="form-grid-2">
+          <div className="field-group">
+            <label>Capacity (units)</label>
+            <input
+              className="input-sm tabular-nums"
+              type="number"
+              value={newVehicle.capacity}
+              onChange={(e) => setNewVehicle({ ...newVehicle, capacity: Number(e.target.value) })}
+            />
+          </div>
+          <div className="field-group">
+            <label>Max Range (km)</label>
+            <input
+              className="input-sm tabular-nums"
+              type="number"
+              value={newVehicle.max_range_km}
+              onChange={(e) => setNewVehicle({ ...newVehicle, max_range_km: Number(e.target.value) })}
+            />
+          </div>
+        </div>
 
-        <ul className="list">
+        <button type="submit" className="btn btn-primary">
+          <Plus size={14} /> Add Vehicle
+        </button>
+      </form>
+
+      <div className="panel-card">
+        <div className="panel-card-title">Active Fleet ({vehicles.length})</div>
+        <ul className="entity-list">
           {vehicles.map((vehicle) => (
-            <li key={vehicle.id} className="list-item">
-              <div className="list-item-main">
+            <li key={vehicle.id} className="entity-item">
+              <div className="entity-main">
                 <strong>{vehicle.name}</strong>
-                <span>
-                  Depot {nodes.find(n => n.id === vehicle.depot_id)?.name || 'Unknown'} · Capacity {vehicle.capacity} · Range {vehicle.max_range_km} km
+                <span className="tabular-nums">
+                  {nodes.find((n) => n.id === vehicle.depot_id)?.name || 'Depot'} · Cap {vehicle.capacity} · Range {vehicle.max_range_km} km
                 </span>
               </div>
-              <button className="btn-icon-danger" onClick={() => onRemove(vehicle.id)} aria-label={`Remove ${vehicle.name}`}>
-                x
+              <button
+                type="button"
+                className="btn-remove"
+                onClick={() => onRemove(vehicle.id)}
+                aria-label={`Remove ${vehicle.name}`}
+              >
+                <Trash2 size={12} />
               </button>
             </li>
           ))}
         </ul>
       </div>
-    </section>
+    </div>
   );
 };

@@ -1,4 +1,20 @@
 import { useState, useEffect } from 'react';
+import {
+  Compass,
+  Play,
+  Loader2,
+  Sun,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Route as RouteIcon,
+  MapPin,
+  Truck,
+  Database,
+  RefreshCw,
+  Check,
+  X,
+} from 'lucide-react';
 import './App.css';
 import { Node, Vehicle, Edge, VRPSolution, ValidationReport } from './types';
 import { solveVRP, compareVRP, validateScenario, buildDistanceMatrix } from './api/logistics';
@@ -12,48 +28,53 @@ import { RouteMap } from './components/RouteMap';
 import { DataImportPanel } from './components/DataImportPanel';
 import { ValidationPanel } from './components/ValidationPanel';
 
+const DEFAULT_NODES: Node[] = [
+  { id: 0, name: 'Central Depot', type: 'DEPOT', lat: 28.61, lon: 77.20, demand: 0, time_window_open: 0, time_window_close: 1440, service_time_min: 0 },
+  { id: 1, name: 'Warehouse North', type: 'WAREHOUSE', lat: 28.65, lon: 77.21, demand: 0, time_window_open: 0, time_window_close: 1440, service_time_min: 0 },
+  { id: 2, name: 'Customer A', type: 'CUSTOMER', lat: 28.67, lon: 77.23, demand: 30, time_window_open: 480, time_window_close: 840, service_time_min: 10 },
+  { id: 3, name: 'Customer B', type: 'CUSTOMER', lat: 28.62, lon: 77.18, demand: 25, time_window_open: 480, time_window_close: 840, service_time_min: 10 },
+  { id: 4, name: 'Customer C', type: 'CUSTOMER', lat: 28.68, lon: 77.19, demand: 40, time_window_open: 540, time_window_close: 900, service_time_min: 10 },
+];
+
+const DEFAULT_VEHICLES: Vehicle[] = [
+  { id: 0, name: 'Heavy Truck', depot_id: 0, capacity: 80, max_range_km: 300 },
+  { id: 1, name: 'Light Van', depot_id: 0, capacity: 50, max_range_km: 200 },
+];
+
 function App() {
-  const [nodes, setNodes] = useState<Node[]>([
-    { id: 0, name: 'Central Depot', type: 'DEPOT', lat: 28.61, lon: 77.20, demand: 0 },
-    { id: 1, name: 'Warehouse North', type: 'WAREHOUSE', lat: 28.65, lon: 77.21, demand: 0 },
-    { id: 2, name: 'Customer A', type: 'CUSTOMER', lat: 28.67, lon: 77.23, demand: 30 },
-    { id: 3, name: 'Customer B', type: 'CUSTOMER', lat: 28.62, lon: 77.18, demand: 25 },
-    { id: 4, name: 'Customer C', type: 'CUSTOMER', lat: 28.68, lon: 77.19, demand: 40 },
-  ]);
-
-  const [vehicles, setVehicles] = useState<Vehicle[]>([
-    { id: 0, name: 'Heavy Truck', depot_id: 0, capacity: 80, max_range_km: 300 },
-    { id: 1, name: 'Light Van', depot_id: 0, capacity: 50, max_range_km: 200 },
-  ]);
-
+  const [nodes, setNodes] = useState<Node[]>(DEFAULT_NODES);
+  const [vehicles, setVehicles] = useState<Vehicle[]>(DEFAULT_VEHICLES);
   const [configName, setConfigName] = useState('Default Scenario');
+  const [selectedPreset, setSelectedPreset] = useState('default');
   const [savedConfigs, setSavedConfigs] = useState<string[]>([]);
+
   const [solution, setSolution] = useState<VRPSolution | null>(null);
   const [baselineSolution, setBaselineSolution] = useState<VRPSolution | null>(null);
   const [loading, setLoading] = useState(false);
   const [validating, setValidating] = useState(false);
   const [validationReport, setValidationReport] = useState<ValidationReport | null>(null);
-  const [resultsCollapsed, setResultsCollapsed] = useState(false);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [activeView, setActiveView] = useState<'optimize' | 'scenario'>('optimize');
-  const [matrixStatus, setMatrixStatus] = useState('Road matrix initializing...');
+
+  const [isInspectorCollapsed, setIsInspectorCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState<'routes' | 'locations' | 'fleet' | 'data'>('routes');
+
+  const [matrixStatus, setMatrixStatus] = useState('Matrix initializing...');
   const [loadingMatrix, setLoadingMatrix] = useState(false);
   const [solveError, setSolveError] = useState<string | null>(null);
   const [solveNotice, setSolveNotice] = useState<string | null>(null);
+
   const [strategy, setStrategy] = useState<'GREEDY_2OPT' | 'METAHEURISTIC'>('METAHEURISTIC');
   const [useMlEta, setUseMlEta] = useState(true);
   const [departureHour, setDepartureHour] = useState(9);
   const [weather, setWeather] = useState<'clear' | 'rain' | 'fog' | 'heatwave'>('clear');
+
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const savedTheme = window.localStorage.getItem('routeforge-theme');
-    return savedTheme === 'dark' ? 'dark' : 'light';
+    const saved = window.localStorage.getItem('routeforge-theme');
+    return saved === 'dark' ? 'dark' : 'light';
   });
-  const depotCount = nodes.filter((node) => node.type === 'DEPOT').length;
-  const customerCount = nodes.filter((node) => node.type === 'CUSTOMER').length;
-  const totalDemand = nodes
-    .filter((node) => node.type === 'CUSTOMER')
-    .reduce((sum, node) => sum + Math.max(0, node.demand), 0);
-  const totalCapacity = vehicles.reduce((sum, vehicle) => sum + Math.max(0, vehicle.capacity), 0);
+
+  const customerCount = nodes.filter((n) => n.type === 'CUSTOMER').length;
+  const totalDemand = nodes.filter((n) => n.type === 'CUSTOMER').reduce((s, n) => s + Math.max(0, n.demand), 0);
+  const totalCapacity = vehicles.reduce((s, v) => s + Math.max(0, v.capacity), 0);
 
   useEffect(() => {
     fetchConfigs();
@@ -63,7 +84,6 @@ function App() {
     window.localStorage.setItem('routeforge-theme', theme);
   }, [theme]);
 
-  // Automatically validate and build road travel matrix when nodes change
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
       runValidation(false);
@@ -72,70 +92,60 @@ function App() {
       }
     }, 350);
     return () => window.clearTimeout(timeoutId);
-  }, [nodes]);
+  }, [nodes, useMlEta, departureHour, weather]);
 
   const fetchConfigs = async () => {
     try {
       const names = await listConfigs();
       setSavedConfigs(names);
-    } catch (e) {
-      console.error(e);
+    } catch {
+      // Ignore if backend is offline
+    }
+  };
+
+  const handlePresetChange = async (value: string) => {
+    setSelectedPreset(value);
+    setSolution(null);
+    setBaselineSolution(null);
+    setSolveError(null);
+    setSolveNotice(null);
+
+    if (value === 'default') {
+      setNodes(DEFAULT_NODES);
+      setVehicles(DEFAULT_VEHICLES);
+      setConfigName('Default Scenario');
+    } else if (value === 'delhi-ncr') {
+      setNodes(DELHI_NCR_PRESET.nodes);
+      setVehicles(DELHI_NCR_PRESET.vehicles);
+      setConfigName('Delhi-NCR Dispatch (20 stops)');
+    } else if (value === 'delhi-200') {
+      const preset = generateDelhi200StopScenario();
+      setNodes(preset.nodes);
+      setVehicles(preset.vehicles);
+      setConfigName('Delhi-NCR 200-Stop Scale');
+    } else if (value.startsWith('saved:')) {
+      const name = value.slice(6);
+      try {
+        const data = await loadConfig(name);
+        setNodes(data.nodes);
+        setVehicles(data.vehicles);
+        setConfigName(name);
+      } catch (err: any) {
+        setSolveError(`Failed to load "${name}": ${err.message}`);
+      }
     }
   };
 
   const handleSave = async () => {
     const name = configName.trim();
-    if (!name) return alert('Enter a name');
-
+    if (!name) return setSolveError('Enter a scenario name before saving.');
     try {
       await saveConfig(name, nodes, vehicles);
       setConfigName(name);
-      alert('Saved!');
+      setSolveNotice(`Saved scenario "${name}".`);
       fetchConfigs();
-    } catch (error: any) {
-      alert(`Save failed: ${error.message}`);
-    }
-  };
-
-  const handleLoad = async (name: string) => {
-    if (!name) return;
-
-    try {
-      const data = await loadConfig(name);
-      setNodes(data.nodes);
-      setVehicles(data.vehicles);
-      setConfigName(name);
-      setSolution(null);
-      setValidationReport(null);
-      setMatrixStatus('Road matrix not built yet');
-      setResultsCollapsed(false);
-    } catch (error: any) {
-      alert(`Load failed: ${error.message}`);
-    }
-  };
-
-  const handleAddNode = (node: Node) => setNodes([...nodes, node]);
-  const handleRemoveNode = (id: number) => {
-    setNodes(nodes.filter(n => n.id !== id));
-    setVehicles(vehicles.filter(v => v.depot_id !== id));
-  };
-  const handleAddVehicle = (vehicle: Vehicle) => setVehicles([...vehicles, vehicle]);
-  const handleRemoveVehicle = (id: number) => setVehicles(vehicles.filter(v => v.id !== id));
-
-  const runValidation = async (showAlert: boolean) => {
-    setValidating(true);
-    try {
-      const report = await validateScenario(nodes, vehicles);
-      setValidationReport(report);
-      if (showAlert) {
-        alert(report.is_valid ? 'Scenario validation passed.' : `Scenario has errors:\n${report.errors.join('\n')}`);
-      }
-      return report;
-    } catch (error: any) {
-      if (showAlert) alert(`Validation failed: ${error.message}`);
-      return null;
-    } finally {
-      setValidating(false);
+    } catch (err: any) {
+      setSolveError(`Save failed: ${err.message}`);
     }
   };
 
@@ -145,47 +155,38 @@ function App() {
       setVehicles(data.vehicles);
     } else {
       const nodeIdMap = new Map<number, number>();
-      const usedNodeIds = new Set(nodes.map((node) => node.id));
-      let nextNodeId = Math.max(0, ...nodes.map((node) => node.id)) + 1;
+      const usedNodeIds = new Set(nodes.map((n) => n.id));
+      let nextNodeId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
 
-      const importedNodes = data.nodes.map((node) => {
-        let id = node.id;
+      const importedNodes = data.nodes.map((n) => {
+        let id = n.id;
         if (usedNodeIds.has(id)) {
           while (usedNodeIds.has(nextNodeId)) nextNodeId += 1;
           id = nextNodeId;
         }
         usedNodeIds.add(id);
-        nodeIdMap.set(node.id, id);
-        return { ...node, id };
+        nodeIdMap.set(n.id, id);
+        return { ...n, id };
       });
 
-      const usedVehicleIds = new Set(vehicles.map((vehicle) => vehicle.id));
-      let nextVehicleId = Math.max(0, ...vehicles.map((vehicle) => vehicle.id)) + 1;
-
-      const importedVehicles = data.vehicles.map((vehicle) => {
-        let id = vehicle.id;
-        if (usedVehicleIds.has(id)) {
-          while (usedVehicleIds.has(nextVehicleId)) nextVehicleId += 1;
-          id = nextVehicleId;
+      const usedVehIds = new Set(vehicles.map((v) => v.id));
+      let nextVehId = Math.max(0, ...vehicles.map((v) => v.id)) + 1;
+      const importedVehicles = data.vehicles.map((v) => {
+        let id = v.id;
+        if (usedVehIds.has(id)) {
+          while (usedVehIds.has(nextVehId)) nextVehId += 1;
+          id = nextVehId;
         }
-        usedVehicleIds.add(id);
-
-        return {
-          ...vehicle,
-          id,
-          depot_id: nodeIdMap.get(vehicle.depot_id) ?? vehicle.depot_id,
-        };
+        usedVehIds.add(id);
+        return { ...v, id, depot_id: nodeIdMap.get(v.depot_id) ?? v.depot_id };
       });
 
       setNodes([...nodes, ...importedNodes]);
       setVehicles([...vehicles, ...importedVehicles]);
     }
-
     setSolution(null);
-    setMatrixStatus('Road matrix not built yet');
-    if (data.warnings.length > 0) {
-      alert(`Imported with warnings:\n${data.warnings.join('\n')}`);
-    }
+    setBaselineSolution(null);
+    setActiveTab('routes');
   };
 
   const buildStraightLineEdges = () => {
@@ -196,29 +197,38 @@ function App() {
         if (i === j) continue;
         const n1 = nodes[i], n2 = nodes[j];
         const latKm = (n1.lat - n2.lat) * 111.32;
-        const lonKm = (n1.lon - n2.lon) * 111.32 * Math.cos(((n1.lat + n2.lat) / 2) * Math.PI / 180);
-        const dist = Math.sqrt((latKm * latKm) + (lonKm * lonKm));
+        const lonKm = (n1.lon - n2.lon) * 111.32 * Math.cos(((n1.lat + n2.lat) / 2) * (Math.PI / 180));
+        const dist = Math.sqrt(latKm * latKm + lonKm * lonKm);
         dynamicEdges.push({ id: eid++, from_node: n1.id, to_node: n2.id, distance_km: dist, time_min: dist * 1.5 });
       }
     }
     return dynamicEdges;
   };
 
-  const prepareScenarioParts = () => {
-    const depots = nodes.filter(n => n.type === 'DEPOT').map(n => n.id);
-    const customers = nodes.filter(n => n.type === 'CUSTOMER').map(n => n.id);
-    const warehouses = nodes.filter(n => n.type === 'WAREHOUSE').map(n => n.id);
-
-    return { depots, customers, warehouses };
+  const runValidation = async (showNotice: boolean) => {
+    setValidating(true);
+    try {
+      const report = await validateScenario(nodes, vehicles);
+      setValidationReport(report);
+      if (showNotice) {
+        if (report.is_valid) setSolveNotice('Scenario validation passed.');
+        else setSolveError(`Validation failed: ${report.errors.join(' · ')}`);
+      }
+      return report;
+    } catch {
+      return null;
+    } finally {
+      setValidating(false);
+    }
   };
 
   const prepareDistanceMatrix = async () => {
     if (nodes.length < 2) {
-      setMatrixStatus('Need at least 2 locations to build matrix');
+      setMatrixStatus('Need >= 2 locations');
       return [];
     }
     setLoadingMatrix(true);
-    setMatrixStatus('Building road travel matrix...');
+    setMatrixStatus('Building matrix...');
     try {
       const matrix = await buildDistanceMatrix(nodes, {
         use_ml_eta: useMlEta,
@@ -227,20 +237,14 @@ function App() {
         weather,
       });
       const mlTag = matrix.ml_eta_applied
-        ? ` + ML ETA (${departureHour}:00, ${weather}${matrix.ml_metrics ? `, R²=${matrix.ml_metrics.r2}` : ''})`
+        ? ` · ML ETA (${departureHour}:00, ${weather})`
         : '';
-      if (matrix.provider === 'osrm') {
-        setMatrixStatus(`🛣️ OSRM road travel matrix (${matrix.edges.length} edges)${mlTag}`);
-      } else if (matrix.provider === 'straight_line_fallback') {
-        setMatrixStatus(`📏 Estimated travel matrix (${matrix.edges.length} edges)${mlTag}`);
-      } else {
-        setMatrixStatus(`Using ${matrix.provider.replaceAll('_', ' ')} matrix (${matrix.edges.length} edges)${mlTag}`);
-      }
+      const providerName = matrix.provider === 'osrm' ? 'OSRM Road' : 'Euclidean';
+      setMatrixStatus(`${providerName} · ${matrix.edges.length} edges${mlTag}`);
       return matrix.edges;
-    } catch (error: any) {
+    } catch {
       const fallbackEdges = buildStraightLineEdges();
-      setMatrixStatus(`📏 Using local straight-line fallback (${fallbackEdges.length} directed edges)`);
-      console.warn('Distance matrix service unavailable; using local fallback:', error);
+      setMatrixStatus(`Local Euclidean · ${fallbackEdges.length} edges`);
       return fallbackEdges;
     } finally {
       setLoadingMatrix(false);
@@ -250,9 +254,12 @@ function App() {
   const handleSolve = async () => {
     setSolveError(null);
     setSolveNotice(null);
-    const { depots, customers, warehouses } = prepareScenarioParts();
+    const depots = nodes.filter((n) => n.type === 'DEPOT').map((n) => n.id);
+    const customers = nodes.filter((n) => n.type === 'CUSTOMER').map((n) => n.id);
+    const warehouses = nodes.filter((n) => n.type === 'WAREHOUSE').map((n) => n.id);
+
     if (depots.length === 0 || customers.length === 0 || vehicles.length === 0) {
-      setSolveError('Scenario setup incomplete: at least 1 depot, 1 customer, and 1 vehicle are required to optimize routes.');
+      setSolveError('At least 1 depot, 1 customer, and 1 vehicle are required.');
       return;
     }
 
@@ -260,13 +267,14 @@ function App() {
     try {
       const report = await runValidation(false);
       if (report && !report.is_valid) {
-        setSolveError(`Scenario validation failed:\n• ${report.errors.join('\n• ')}`);
+        setSolveError(`Validation failed: ${report.errors.join(' · ')}`);
         return;
       }
 
       const dynamicEdges = await prepareDistanceMatrix();
       let result: VRPSolution;
       let baseline: VRPSolution | null = null;
+
       try {
         const [greedyRes, optRes] = await compareVRP(
           nodes,
@@ -279,352 +287,304 @@ function App() {
         );
         baseline = greedyRes;
         result = optRes;
-        const distPct =
-          greedyRes.total_distance_km > 0
-            ? (((optRes.total_distance_km - greedyRes.total_distance_km) / greedyRes.total_distance_km) * 100).toFixed(1)
-            : '0.0';
-        const vehDelta = optRes.routes.length - greedyRes.routes.length;
-        setSolveNotice(
-          `Optimized ${result.routes.length} routes (${result.total_distance_km.toFixed(1)} km, ${distPct}% distance & ${vehDelta <= 0 ? vehDelta : `+${vehDelta}`} vehicles vs. Greedy baseline) using ${result.algorithm_used}.`
-        );
-      } catch (backendError: any) {
-        console.warn('Backend compare unavailable, trying /optimize or local fallback:', backendError);
+      } catch {
         try {
           result = await solveVRP(nodes, dynamicEdges, vehicles, depots, customers, warehouses, strategy);
-          setSolveNotice(`Optimized ${result.routes.length} vehicle routes (${result.total_distance_km.toFixed(1)} km) using ${result.algorithm_used}.`);
         } catch (solveErr: any) {
           result = solveVRPLocally(nodes, vehicles, depots, customers, dynamicEdges);
-          setSolveNotice(`Solved using local heuristic fallback (backend API returned: ${solveErr.message})`);
+          setSolveNotice(`Solved locally (${solveErr.message})`);
         }
       }
 
       setBaselineSolution(baseline);
       setSolution(result);
-      setResultsCollapsed(false);
+      setActiveTab('routes');
     } catch (err: any) {
-      console.error('Solve error:', err);
-      setSolveError(`Optimization error: ${err.message || 'Unknown solver failure'}`);
+      setSolveError(err.message || 'Optimization failed');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="app-container" data-theme={theme}>
-      <aside className={`sidebar ${isSidebarCollapsed ? 'collapsed' : ''}`}>
-        <div className="sidebar-content">
-          <nav className="sidebar-nav">
-            <button className={`nav-button ${activeView === 'optimize' ? 'active' : ''}`} onClick={() => setActiveView('optimize')}>
-              Optimize
-            </button>
-            <button className={`nav-button ${activeView === 'scenario' ? 'active' : ''}`} onClick={() => setActiveView('scenario')}>
-              Scenario Setup
-            </button>
-          </nav>
-
-          <div className="scenario-summary">
-            <div>
-              <span>Locations</span>
-              <strong>{nodes.length}</strong>
-            </div>
-            <div>
-              <span>Customers</span>
-              <strong>{customerCount}</strong>
-            </div>
-            <div>
-              <span>Vehicles</span>
-              <strong>{vehicles.length}</strong>
-            </div>
+    <div className="console-shell" data-theme={theme}>
+      <header className="console-topbar">
+        <div className="topbar-brand-group">
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={() => setIsInspectorCollapsed(!isInspectorCollapsed)}
+            title={isInspectorCollapsed ? 'Show Inspector' : 'Hide Inspector'}
+          >
+            {isInspectorCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+          </button>
+          <div className="brand-mark">
+            <span className="brand-icon"><Compass size={14} /></span>
+            <span>RouteForge</span>
           </div>
+          <span className={`status-pill ${validationReport?.is_valid === false ? 'invalid' : ''}`}>
+            <span className="status-dot" />
+            {validationReport?.is_valid === false ? 'Needs fixes' : 'Ready'}
+          </span>
         </div>
-      </aside>
 
-      <main className="main-viewport">
-        <header className="top-toolbar">
-          <div className="toolbar-left">
+        <div className="topbar-controls">
+          <select
+            className="select-sm"
+            value={selectedPreset}
+            onChange={(e) => handlePresetChange(e.target.value)}
+            title="Scenario preset"
+          >
+            <option value="default">Default (5 stops)</option>
+            <option value="delhi-ncr">Delhi-NCR (20 stops)</option>
+            <option value="delhi-200">Delhi-NCR (200 stops)</option>
+            {savedConfigs.length > 0 && (
+              <optgroup label="Saved Scenarios">
+                {savedConfigs.map((name) => (
+                  <option key={name} value={`saved:${name}`}>{name}</option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+
+          <select
+            className="select-sm"
+            value={strategy}
+            onChange={(e) => setStrategy(e.target.value as 'GREEDY_2OPT' | 'METAHEURISTIC')}
+            title="Optimization solver"
+          >
+            <option value="METAHEURISTIC">SA Metaheuristic + DP</option>
+            <option value="GREEDY_2OPT">2-Opt + Held-Karp DP</option>
+          </select>
+
+          <div className="control-divider" />
+
+          <label className={`ml-toggle-chip ${useMlEta ? 'active' : ''}`} title="Adjust travel times with NYC TLC ML ETA model">
+            <input type="checkbox" checked={useMlEta} onChange={(e) => setUseMlEta(e.target.checked)} />
+            <span>ML ETA</span>
+          </label>
+
+          {useMlEta && (
+            <>
+              <select
+                className="select-sm tabular-nums"
+                value={departureHour}
+                onChange={(e) => setDepartureHour(Number(e.target.value))}
+              >
+                <option value={8}>08:00 Peak</option>
+                <option value={9}>09:00 Peak</option>
+                <option value={13}>13:00 Midday</option>
+                <option value={18}>18:00 Peak</option>
+                <option value={22}>22:00 Night</option>
+              </select>
+              <select
+                className="select-sm"
+                value={weather}
+                onChange={(e) => setWeather(e.target.value as 'clear' | 'rain' | 'fog' | 'heatwave')}
+              >
+                <option value="clear">Clear</option>
+                <option value="rain">Rain</option>
+                <option value="fog">Fog</option>
+                <option value="heatwave">Heatwave</option>
+              </select>
+            </>
+          )}
+
+          <div className="control-divider" />
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleSolve}
+            disabled={loading}
+          >
+            {loading ? <Loader2 size={13} className="spin" /> : <Play size={13} />}
+            {loading ? 'Optimizing...' : 'Optimize Routes'}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+          >
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        </div>
+      </header>
+
+      <div className="workspace-split">
+        <aside className={`inspector-pane ${isInspectorCollapsed ? 'collapsed' : ''}`}>
+          <div className="inspector-tabs">
             <button
-              className="toolbar-toggle-btn"
-              onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-              title={isSidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+              type="button"
+              className={`tab-btn ${activeTab === 'routes' ? 'active' : ''}`}
+              onClick={() => setActiveTab('routes')}
             >
-              {isSidebarCollapsed ? 'Menu' : 'Hide'}
+              <RouteIcon size={13} /> Routes
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'locations' ? 'active' : ''}`}
+              onClick={() => setActiveTab('locations')}
+            >
+              <MapPin size={13} /> Stops ({nodes.length})
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'fleet' ? 'active' : ''}`}
+              onClick={() => setActiveTab('fleet')}
+            >
+              <Truck size={13} /> Fleet ({vehicles.length})
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'data' ? 'active' : ''}`}
+              onClick={() => setActiveTab('data')}
+            >
+              <Database size={13} /> Data
             </button>
           </div>
-          <div className="toolbar-product-name">RouteForge</div>
-          <div className="toolbar-right">
-            <button
-              className="theme-toggle-btn"
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            >
-              <span className="theme-toggle-icon">{theme === 'dark' ? '☀' : '☾'}</span>
-              <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
-            </button>
-          </div>
-        </header>
 
-        {activeView === 'scenario' ? (
-          <section className="scenario-page">
-            <div className="scenario-page-header">
-              <div>
-                <h2>Scenario Setup</h2>
-                <p>Configure depots, customer time windows, fleet capacity, or import CSV/XLSX data.</p>
-              </div>
-
-              <div className="scenario-actions">
-                <input
-                  className="scenario-input"
-                  value={configName}
-                  onChange={e => setConfigName(e.target.value)}
-                  placeholder="Scenario Name"
-                />
-                <button className="btn-primary" onClick={handleSave}>Save</button>
-                <select className="toolbar-select" onChange={e => handleLoad(e.target.value)} value="">
-                  <option value="">Load Scenario...</option>
-                  {savedConfigs.map(n => <option key={n} value={n}>{n}</option>)}
-                </select>
-                <button
-                  className="btn-secondary"
-                  onClick={() => prepareDistanceMatrix()}
-                  disabled={loadingMatrix}
-                  title="Compute real road distances using OSRM or straight-line fallback"
-                >
-                  {loadingMatrix ? 'Building...' : '🛣️ Road Matrix'}
-                </button>
-                <button className="btn-secondary" onClick={() => runValidation(true)} disabled={validating}>
-                  {validating ? 'Checking...' : 'Validate'}
-                </button>
-              </div>
-            </div>
-
-            <div className="scenario-kpis">
-              <div>
-                <span>Depots</span>
-                <strong>{depotCount}</strong>
-              </div>
-              <div>
-                <span>Customers</span>
-                <strong>{customerCount}</strong>
-              </div>
-              <div>
-                <span>Total Demand</span>
-                <strong>{totalDemand.toFixed(0)}</strong>
-              </div>
-              <div>
-                <span>Fleet Capacity</span>
-                <strong>{totalCapacity.toFixed(0)}</strong>
-              </div>
-            </div>
-
-            <div className="scenario-grid">
-              <div className="scenario-column">
-                <DataImportPanel onImport={handleImport} />
-                <NodeList nodes={nodes} onAdd={handleAddNode} onRemove={handleRemoveNode} />
-              </div>
-              <div className="scenario-column">
-                <VehicleList vehicles={vehicles} nodes={nodes} onAdd={handleAddVehicle} onRemove={handleRemoveVehicle} />
-                <ValidationPanel report={validationReport} />
-              </div>
-            </div>
-          </section>
-        ) : (
-          <section className="optimize-page">
-            <div className="optimize-page-header">
-              <div>
-                <h2>Dispatch Control Center</h2>
-                <p>{configName}</p>
-              </div>
-              <div className="optimize-header-actions">
-                <div className="optimize-status">
-                  {validationReport?.is_valid === false ? 'Needs scenario fixes' : 'Ready'}
-                </div>
-                <button
-                  className="btn-secondary"
-                  onClick={() => prepareDistanceMatrix()}
-                  disabled={loadingMatrix}
-                  title="Compute real road distances using OSRM or straight-line fallback"
-                >
-                  {loadingMatrix ? 'Building...' : '🛣️ Rebuild Matrix'}
-                </button>
-                <button className="btn-secondary" onClick={() => runValidation(true)} disabled={validating}>
-                  {validating ? 'Checking...' : 'Validate'}
-                </button>
-                <button className="btn-primary" onClick={handleSolve} disabled={loading}>
-                  {loading ? (
-                    <>
-                      <span className="spinner-mini" style={{ display: 'inline-block', width: '12px', height: '12px', border: '2px solid #ffffff', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite', marginRight: '6px' }}></span>
-                      Optimizing...
-                    </>
-                  ) : (
-                    '⚡ Optimize Routes'
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="dispatch-controls-strip">
-              <div className="control-group">
-                <span className="control-label">Presets</span>
-                <button
-                  className="btn-secondary btn-compact"
-                  onClick={() => {
-                    setNodes(DELHI_NCR_PRESET.nodes);
-                    setVehicles(DELHI_NCR_PRESET.vehicles);
-                    setConfigName('Delhi-NCR Dispatch (20 stops)');
-                    setSolution(null);
-                    setSolveError(null);
-                    setSolveNotice(null);
-                  }}
-                  title="Load realistic 20-stop Delhi-NCR multi-depot scenario"
-                >
-                  🇮🇳 Delhi-NCR (20)
-                </button>
-                <button
-                  className="btn-secondary btn-compact"
-                  onClick={() => {
-                    const preset = generateDelhi200StopScenario();
-                    setNodes(preset.nodes);
-                    setVehicles(preset.vehicles);
-                    setConfigName('Delhi-NCR 200-Stop Scale');
-                    setSolution(null);
-                    setSolveError(null);
-                    setSolveNotice(null);
-                  }}
-                  title="Load 200-stop stress-test benchmark across Delhi-NCR"
-                >
-                  🚀 200-Stop Scale
-                </button>
-              </div>
-
-              <div className="control-group">
-                <span className="control-label">Solver</span>
-                <select
-                  className="toolbar-select"
-                  value={strategy}
-                  onChange={(e) => setStrategy(e.target.value as 'GREEDY_2OPT' | 'METAHEURISTIC')}
-                  title="Routing optimization algorithm"
-                >
-                  <option value="METAHEURISTIC">Metaheuristic (SA + 2-Opt + DP)</option>
-                  <option value="GREEDY_2OPT">Greedy + 2-Opt + DP</option>
-                </select>
-              </div>
-
-              <div className="control-group">
-                <label className="ml-eta-toggle">
-                  <input type="checkbox" checked={useMlEta} onChange={(e) => setUseMlEta(e.target.checked)} />
-                  <span>ML ETA Predictor</span>
-                </label>
-                {useMlEta && (
-                  <>
-                    <select
-                      className="toolbar-select"
-                      style={{ minWidth: '125px' }}
-                      value={departureHour}
-                      onChange={(e) => setDepartureHour(Number(e.target.value))}
-                      title="Departure hour for ML traffic prediction"
-                    >
-                      <option value={8}>08:00 (Peak)</option>
-                      <option value={9}>09:00 (Peak)</option>
-                      <option value={13}>13:00 (Off-Peak)</option>
-                      <option value={18}>18:00 (Peak)</option>
-                      <option value={22}>22:00 (Night)</option>
-                    </select>
-                    <select
-                      className="toolbar-select"
-                      style={{ minWidth: '115px' }}
-                      value={weather}
-                      onChange={(e) => setWeather(e.target.value as 'clear' | 'rain' | 'fog' | 'heatwave')}
-                      title="Weather condition for ML ETA prediction"
-                    >
-                      <option value="clear">☀️ Clear</option>
-                      <option value="rain">🌧️ Rain</option>
-                      <option value="fog">🌫️ Fog</option>
-                      <option value="heatwave">🌡️ Heatwave</option>
-                    </select>
-                  </>
-                )}
-              </div>
-            </div>
-
+          <div className="inspector-body">
             {solveError && (
-              <div style={{
-                background: 'rgba(239, 68, 68, 0.12)',
-                border: '1px solid #ef4444',
-                borderRadius: '8px',
-                padding: '12px 16px',
-                marginBottom: '16px',
-                color: '#dc2626',
-                fontSize: '0.88rem',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div style={{ whiteSpace: 'pre-line' }}>⚠️ {solveError}</div>
-                <button onClick={() => setSolveError(null)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 800, color: '#dc2626' }}>✕</button>
+              <div className="alert-banner error">
+                <span>{solveError}</span>
+                <button type="button" className="alert-close" onClick={() => setSolveError(null)}>
+                  <X size={13} />
+                </button>
               </div>
             )}
 
             {solveNotice && (
-              <div style={{
-                background: 'rgba(16, 185, 129, 0.12)',
-                border: '1px solid #10b981',
-                borderRadius: '8px',
-                padding: '10px 16px',
-                marginBottom: '16px',
-                color: '#059669',
-                fontSize: '0.88rem',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>✅ {solveNotice}</div>
-                <button onClick={() => setSolveNotice(null)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 800, color: '#059669' }}>✕</button>
+              <div className="alert-banner success">
+                <span>{solveNotice}</span>
+                <button type="button" className="alert-close" onClick={() => setSolveNotice(null)}>
+                  <X size={13} />
+                </button>
               </div>
             )}
 
-            <div className="scenario-kpis">
-              <div>
-                <span>Locations</span>
-                <strong>{nodes.length}</strong>
-              </div>
-              <div>
-                <span>Vehicles</span>
-                <strong>{vehicles.length}</strong>
-              </div>
-              <div>
-                <span>Total Demand</span>
-                <strong>{totalDemand.toFixed(0)}</strong>
-              </div>
-              <div>
-                <span>Fleet Capacity</span>
-                <strong>{totalCapacity.toFixed(0)}</strong>
-              </div>
-            </div>
-
-            <section className="map-panel">
-              <RouteMap nodes={nodes} vehicles={vehicles} solution={solution} />
-            </section>
-
-            <div className="matrix-note">{matrixStatus}</div>
-
-            <ValidationPanel report={validationReport} />
-
-            {solution && (
-              <section className="results-container">
-                <div className="collapsible-header" onClick={() => setResultsCollapsed(!resultsCollapsed)} style={{ marginBottom: '20px', borderBottom: '1px solid var(--border)', paddingBottom: '10px' }}>
-                  <h2 style={{ margin: 0 }}>Optimization Results</h2>
-                  <span className={`toggle-icon ${!resultsCollapsed ? 'open' : ''}`}>v</span>
+            {activeTab === 'routes' && (
+              <>
+                <div className="kpi-grid-4 tabular-nums">
+                  <div className="kpi-card">
+                    <div className="kpi-label">Stops</div>
+                    <div className="kpi-value">{customerCount}</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Fleet</div>
+                    <div className="kpi-value">{vehicles.length}</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Demand</div>
+                    <div className="kpi-value">{totalDemand.toFixed(0)}</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Capacity</div>
+                    <div className="kpi-value">{totalCapacity.toFixed(0)}</div>
+                  </div>
                 </div>
 
-                <div className={`collapsible-content ${resultsCollapsed ? 'collapsed' : ''}`}>
-                  <SolutionPanel solution={solution} baseline={baselineSolution} nodes={nodes} vehicles={vehicles} />
-                </div>
-              </section>
+                {solution ? (
+                  <SolutionPanel
+                    solution={solution}
+                    baseline={baselineSolution}
+                    nodes={nodes}
+                    vehicles={vehicles}
+                  />
+                ) : (
+                  <div className="empty-state">
+                    Select a scenario preset or configure stops, then click <strong>Optimize Routes</strong> to run the solver and compare against the Naive Greedy baseline.
+                  </div>
+                )}
+              </>
             )}
-          </section>
-        )}
-      </main>
+
+            {activeTab === 'locations' && (
+              <NodeList
+                nodes={nodes}
+                onAdd={(n) => setNodes([...nodes, n])}
+                onRemove={(id) => {
+                  setNodes(nodes.filter((n) => n.id !== id));
+                  setVehicles(vehicles.filter((v) => v.depot_id !== id));
+                }}
+              />
+            )}
+
+            {activeTab === 'fleet' && (
+              <VehicleList
+                vehicles={vehicles}
+                nodes={nodes}
+                onAdd={(v) => setVehicles([...vehicles, v])}
+                onRemove={(id) => setVehicles(vehicles.filter((v) => v.id !== id))}
+              />
+            )}
+
+            {activeTab === 'data' && (
+              <>
+                <div className="panel-card">
+                  <div className="panel-card-title">Scenario Persistence</div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input
+                      className="input-sm"
+                      style={{ flex: 1 }}
+                      value={configName}
+                      onChange={(e) => setConfigName(e.target.value)}
+                      placeholder="Scenario name"
+                    />
+                    <button type="button" className="btn btn-primary" onClick={handleSave}>
+                      <Check size={13} /> Save
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ flex: 1 }}
+                      onClick={() => prepareDistanceMatrix()}
+                      disabled={loadingMatrix}
+                    >
+                      <RefreshCw size={13} className={loadingMatrix ? 'spin' : ''} /> Rebuild Matrix
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ flex: 1 }}
+                      onClick={() => runValidation(true)}
+                      disabled={validating}
+                    >
+                      {validating ? 'Checking...' : 'Validate'}
+                    </button>
+                  </div>
+                </div>
+
+                <ValidationPanel report={validationReport} />
+                <DataImportPanel onImport={handleImport} />
+              </>
+            )}
+          </div>
+
+          <div className="inspector-footer tabular-nums">
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {matrixStatus}
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ height: '22px', padding: '0 7px', fontSize: '11px' }}
+              onClick={() => prepareDistanceMatrix()}
+              disabled={loadingMatrix}
+            >
+              <RefreshCw size={11} className={loadingMatrix ? 'spin' : ''} />
+            </button>
+          </div>
+        </aside>
+
+        <main className="map-viewport">
+          <RouteMap nodes={nodes} vehicles={vehicles} solution={solution} />
+        </main>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
 import { Node, NodeType } from '../types';
 
 interface NodeListProps {
@@ -7,8 +8,14 @@ interface NodeListProps {
   onRemove: (id: number) => void;
 }
 
+function formatHHMM(mins: number): string {
+  const h = Math.floor(mins / 60);
+  const m = Math.floor(mins % 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export const NodeList: React.FC<NodeListProps> = ({ nodes, onAdd, onRemove }) => {
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [search, setSearch] = useState('');
   const [newNode, setNewNode] = useState<Partial<Node>>({
     name: '',
     type: 'CUSTOMER',
@@ -25,7 +32,7 @@ export const NodeList: React.FC<NodeListProps> = ({ nodes, onAdd, onRemove }) =>
     if (!newNode.name?.trim()) return;
 
     const node: Node = {
-      id: Math.max(0, ...nodes.map(n => n.id)) + 1,
+      id: Math.max(0, ...nodes.map((n) => n.id)) + 1,
       name: newNode.name.trim(),
       type: newNode.type as NodeType,
       lat: Number(newNode.lat),
@@ -40,103 +47,148 @@ export const NodeList: React.FC<NodeListProps> = ({ nodes, onAdd, onRemove }) =>
     setNewNode({ ...newNode, name: '' });
   };
 
+  const filteredNodes = nodes.filter((n) =>
+    n.name.toLowerCase().includes(search.trim().toLowerCase())
+  );
+
   return (
-    <section className="workspace-section">
-      <button className="section-toggle" type="button" onClick={() => setIsCollapsed(!isCollapsed)}>
-        <span>
-          <strong>Locations</strong>
-          <small>Depots, customers, and warehouses</small>
-        </span>
-        <span className={`toggle-icon ${!isCollapsed ? 'open' : ''}`}>v</span>
-      </button>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <form className="panel-card" onSubmit={handleSubmit}>
+        <div className="panel-card-title">Add Location</div>
+        <div className="form-grid-2">
+          <div className="field-group">
+            <label>Name</label>
+            <input
+              className="input-sm"
+              placeholder="e.g. Connaught Place"
+              value={newNode.name}
+              onChange={(e) => setNewNode({ ...newNode, name: e.target.value })}
+            />
+          </div>
+          <div className="field-group">
+            <label>Type</label>
+            <select
+              className="select-sm"
+              value={newNode.type}
+              onChange={(e) => setNewNode({ ...newNode, type: e.target.value as NodeType })}
+            >
+              <option value="CUSTOMER">Customer</option>
+              <option value="DEPOT">Depot</option>
+              <option value="WAREHOUSE">Warehouse</option>
+            </select>
+          </div>
+        </div>
 
-      <div className={`collapsible-content ${isCollapsed ? 'collapsed' : ''}`}>
-        <form className="node-form form-grid" onSubmit={handleSubmit}>
-          <input
-            placeholder="Location name"
-            value={newNode.name}
-            onChange={e => setNewNode({ ...newNode, name: e.target.value })}
-          />
-          <select
-            value={newNode.type}
-            onChange={e => setNewNode({ ...newNode, type: e.target.value as NodeType })}
-          >
-            <option value="CUSTOMER">Customer</option>
-            <option value="DEPOT">Depot</option>
-            <option value="WAREHOUSE">Warehouse</option>
-          </select>
-          <input
-            type="number"
-            step="0.001"
-            placeholder="Latitude"
-            value={newNode.lat}
-            onChange={e => setNewNode({ ...newNode, lat: Number(e.target.value) })}
-          />
-          <input
-            type="number"
-            step="0.001"
-            placeholder="Longitude"
-            value={newNode.lon}
-            onChange={e => setNewNode({ ...newNode, lon: Number(e.target.value) })}
-          />
-          <input
-            type="number"
-            placeholder="Demand"
-            value={newNode.demand}
-            onChange={e => setNewNode({ ...newNode, demand: Number(e.target.value) })}
-          />
-          <input
-            type="number"
-            placeholder="TW Open (min)"
-            title="Time window open (minutes from midnight)"
-            value={newNode.time_window_open}
-            onChange={e => setNewNode({ ...newNode, time_window_open: Number(e.target.value) })}
-          />
-          <input
-            type="number"
-            placeholder="TW Close (min)"
-            title="Time window close (minutes from midnight)"
-            value={newNode.time_window_close}
-            onChange={e => setNewNode({ ...newNode, time_window_close: Number(e.target.value) })}
-          />
-          <input
-            type="number"
-            placeholder="Service (min)"
-            title="Service duration at stop (minutes)"
-            value={newNode.service_time_min}
-            onChange={e => setNewNode({ ...newNode, service_time_min: Number(e.target.value) })}
-          />
-          <button type="submit" className="btn-primary">Add Location</button>
-        </form>
+        <div className="form-grid-3">
+          <div className="field-group">
+            <label>Latitude</label>
+            <input
+              className="input-sm tabular-nums"
+              type="number"
+              step="0.001"
+              value={newNode.lat}
+              onChange={(e) => setNewNode({ ...newNode, lat: Number(e.target.value) })}
+            />
+          </div>
+          <div className="field-group">
+            <label>Longitude</label>
+            <input
+              className="input-sm tabular-nums"
+              type="number"
+              step="0.001"
+              value={newNode.lon}
+              onChange={(e) => setNewNode({ ...newNode, lon: Number(e.target.value) })}
+            />
+          </div>
+          <div className="field-group">
+            <label>Demand</label>
+            <input
+              className="input-sm tabular-nums"
+              type="number"
+              value={newNode.demand}
+              onChange={(e) => setNewNode({ ...newNode, demand: Number(e.target.value) })}
+            />
+          </div>
+        </div>
 
-        <ul className="list">
-          {nodes.map((node) => (
-            <li key={node.id} className="list-item">
-              <div className="list-item-main">
+        <div className="form-grid-3">
+          <div className="field-group">
+            <label>TW Open (m)</label>
+            <input
+              className="input-sm tabular-nums"
+              type="number"
+              value={newNode.time_window_open}
+              onChange={(e) => setNewNode({ ...newNode, time_window_open: Number(e.target.value) })}
+            />
+          </div>
+          <div className="field-group">
+            <label>TW Close (m)</label>
+            <input
+              className="input-sm tabular-nums"
+              type="number"
+              value={newNode.time_window_close}
+              onChange={(e) => setNewNode({ ...newNode, time_window_close: Number(e.target.value) })}
+            />
+          </div>
+          <div className="field-group">
+            <label>Service (m)</label>
+            <input
+              className="input-sm tabular-nums"
+              type="number"
+              value={newNode.service_time_min}
+              onChange={(e) => setNewNode({ ...newNode, service_time_min: Number(e.target.value) })}
+            />
+          </div>
+        </div>
+
+        <button type="submit" className="btn btn-primary">
+          <Plus size={14} /> Add Location
+        </button>
+      </form>
+
+      <div className="panel-card">
+        <div className="panel-card-title">
+          <span>Locations ({nodes.length})</span>
+          <input
+            className="input-sm"
+            style={{ width: '150px' }}
+            placeholder="Filter stops..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+
+        <ul className="entity-list">
+          {filteredNodes.slice(0, 100).map((node) => (
+            <li key={node.id} className="entity-item">
+              <div className="entity-main">
                 <strong>{node.name}</strong>
-                <span>
+                <span className="tabular-nums">
                   {node.lat.toFixed(3)}, {node.lon.toFixed(3)} · Demand {node.demand}
-                  {(node.time_window_open !== undefined || node.time_window_close !== undefined) && (
-                    <>
-                      {' · '}TW {String(Math.floor((node.time_window_open ?? 0) / 60)).padStart(2, '0')}:
-                      {String(Math.floor((node.time_window_open ?? 0) % 60)).padStart(2, '0')}–
-                      {String(Math.floor((node.time_window_close ?? 1440) / 60)).padStart(2, '0')}:
-                      {String(Math.floor((node.time_window_close ?? 1440) % 60)).padStart(2, '0')}
-                    </>
-                  )}
-                  {(node.service_time_min ?? 0) > 0 && ` · ${node.service_time_min}m svc`}
+                  {(node.time_window_open !== undefined || node.time_window_close !== undefined) &&
+                    ` · ${formatHHMM(node.time_window_open ?? 0)}–${formatHHMM(node.time_window_close ?? 1440)}`}
                 </span>
               </div>
-              <div className="list-item-actions">
-                <span className={`badge badge-${node.type.toLowerCase()}`}>{node.type}</span>
-                <button className="btn-icon-danger" onClick={() => onRemove(node.id)} aria-label={`Remove ${node.name}`}>
-                  x
+              <div className="entity-actions">
+                <span className={`type-badge ${node.type.toLowerCase()}`}>{node.type}</span>
+                <button
+                  type="button"
+                  className="btn-remove"
+                  onClick={() => onRemove(node.id)}
+                  aria-label={`Remove ${node.name}`}
+                >
+                  <Trash2 size={12} />
                 </button>
               </div>
             </li>
           ))}
+          {filteredNodes.length > 100 && (
+            <li className="import-help" style={{ textAlign: 'center', padding: '6px' }}>
+              Showing first 100 of {filteredNodes.length} locations.
+            </li>
+          )}
         </ul>
       </div>
-    </section>
+    </div>
   );
 };

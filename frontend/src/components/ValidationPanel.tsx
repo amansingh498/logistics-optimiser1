@@ -1,4 +1,5 @@
 import React from 'react';
+import { CheckCircle2, AlertCircle } from 'lucide-react';
 import { ValidationReport } from '../types';
 
 interface ValidationPanelProps {
@@ -9,21 +10,15 @@ export const ValidationPanel: React.FC<ValidationPanelProps> = ({ report }) => {
   if (!report) return null;
 
   return (
-    <section className={`validation-panel ${report.is_valid ? 'valid' : 'invalid'}`}>
-      <div className="validation-header">
-        <h2>{report.is_valid ? 'Scenario Ready' : 'Scenario Needs Fixes'}</h2>
-        <span className={`validation-status ${report.is_valid ? 'valid' : 'invalid'}`}>
-          {report.errors.length} errors / {report.warnings.length} warnings
+    <section className={`validation-card ${report.is_valid ? 'valid' : 'invalid'}`}>
+      <div className="validation-top">
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          {report.is_valid ? <CheckCircle2 size={14} color="var(--success)" /> : <AlertCircle size={14} color="var(--danger)" />}
+          {report.is_valid ? 'Scenario Validated' : 'Validation Issues'}
         </span>
-      </div>
-
-      <div className="validation-summary">
-        <span>Locations: {report.summary.locations}</span>
-        <span>Depots: {report.summary.depots}</span>
-        <span>Orders: {report.summary.orders}</span>
-        <span>Vehicles: {report.summary.vehicles}</span>
-        <span>Demand: {report.summary.total_demand.toFixed(0)}</span>
-        <span>Capacity: {report.summary.total_capacity.toFixed(0)}</span>
+        <span className="tabular-nums" style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500 }}>
+          {report.errors.length} errors · {report.warnings.length} warnings
+        </span>
       </div>
 
       {report.errors.length > 0 && (
