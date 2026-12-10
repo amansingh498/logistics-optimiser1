@@ -32,11 +32,29 @@ export async function validateScenario(nodes: Node[], vehicles: Vehicle[]): Prom
   return response.json();
 }
 
-export async function buildDistanceMatrix(nodes: Node[]): Promise<DistanceMatrixResult> {
+export interface MatrixMLOptions {
+  use_ml_eta?: boolean;
+  departure_hour?: number;
+  day_of_week?: number;
+  weather?: string;
+}
+
+export async function buildDistanceMatrix(
+  nodes: Node[],
+  mlOptions?: MatrixMLOptions
+): Promise<DistanceMatrixResult> {
   const response = await fetch(`${API_BASE}/distance-matrix`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nodes, provider: 'osrm', fallback: true }),
+    body: JSON.stringify({
+      nodes,
+      provider: 'osrm',
+      fallback: true,
+      use_ml_eta: mlOptions?.use_ml_eta ?? false,
+      departure_hour: mlOptions?.departure_hour ?? 9,
+      day_of_week: mlOptions?.day_of_week ?? 1,
+      weather: mlOptions?.weather ?? 'clear',
+    }),
   });
 
   if (!response.ok) {
@@ -53,9 +71,10 @@ export async function solveVRP(
   vehicles: Vehicle[],
   depots: number[],
   customers: number[],
-  warehouses: number[]
+  warehouses: number[],
+  strategy: 'GREEDY_ONLY' | 'GREEDY_2OPT' | 'METAHEURISTIC' = 'GREEDY_2OPT'
 ): Promise<VRPSolution> {
-  const response = await fetch(`${API_BASE}/solve`, {
+  const response = await fetch(`${API_BASE}/optimize`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -69,12 +88,50 @@ export async function solveVRP(
       w_distance: 1.0,
       w_time: 0.5,
       w_cost: 0.3,
+      strategy,
+      respect_time_windows: true,
     }),
   });
 
   if (!response.ok) {
     const errorBody = await response.text();
     throw new Error(getErrorMessage(errorBody, 'Failed to solve VRP'));
+  }
+
+  return response.json();
+}
+
+export async function compareVRP(
+  nodes: Node[],
+  edges: Edge[],
+  vehicles: Vehicle[],
+  depots: number[],
+  customers: number[],
+  warehouses: number[],
+  strategy: 'GREEDY_2OPT' | 'METAHEURISTIC' = 'METAHEURISTIC'
+): Promise<[VRPSolution, VRPSolution]> {
+  const response = await fetch(`${API_BASE}/compare`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      nodes,
+      edges,
+      vehicles,
+      depots,
+      customers,
+      warehouses,
+      return_to_depot: true,
+      w_distance: 1.0,
+      w_time: 0.5,
+      w_cost: 0.3,
+      strategy,
+      respect_time_windows: true,
+    }),
+  });
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    throw new Error(getErrorMessage(errorBody, 'Failed to compare VRP'));
   }
 
   return response.json();

@@ -4,22 +4,76 @@ import { getVehicleColor } from '../utils/vehicleColors';
 
 interface SolutionPanelProps {
   solution: VRPSolution;
+  baseline?: VRPSolution | null;
   nodes: Node[];
   vehicles: Vehicle[];
 }
 
-export const SolutionPanel: React.FC<SolutionPanelProps> = ({ solution, nodes, vehicles }) => {
+function formatMinToHHMM(mins: number): string {
+  const h = Math.floor(mins / 60);
+  const m = Math.floor(mins % 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export const SolutionPanel: React.FC<SolutionPanelProps> = ({ solution, baseline, nodes, vehicles }) => {
   const getNode = (id: number) => nodes.find((n) => n.id === id);
   const getVehicle = (id: number) => vehicles.find((v) => v.id === id);
 
+  const distDeltaPct =
+    baseline && baseline.total_distance_km > 0
+      ? ((solution.total_distance_km - baseline.total_distance_km) / baseline.total_distance_km) * 100
+      : null;
+  const vehDelta = baseline ? solution.routes.length - baseline.routes.length : null;
+  const vehDeltaPct =
+    baseline && baseline.routes.length > 0
+      ? ((solution.routes.length - baseline.routes.length) / baseline.routes.length) * 100
+      : null;
+
   return (
     <div className="solution-panel">
-      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px'}}>
+      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '8px'}}>
         <h3 style={{margin: 0}}>Optimization Results</h3>
         <div style={{fontSize: '0.8rem', color: 'var(--text-muted)'}}>
           Algo: <strong>{solution.algorithm_used}</strong> | Time: <strong>{solution.execution_time_ms?.toFixed(1)}ms</strong>
         </div>
       </div>
+
+      {baseline && distDeltaPct !== null && (
+        <div className="baseline-compare-banner">
+          <div className="baseline-compare-title">
+            <strong>Benchmark vs. Naive Greedy Baseline</strong>
+            <span>{baseline.algorithm_used} → {solution.algorithm_used}</span>
+          </div>
+          <div className="baseline-compare-stats">
+            <div>
+              <span>Total Distance</span>
+              <strong>
+                {baseline.total_distance_km.toFixed(1)} → {solution.total_distance_km.toFixed(1)} km{' '}
+                <em className={distDeltaPct <= 0 ? 'delta-good' : 'delta-warn'}>
+                  ({distDeltaPct <= 0 ? '' : '+'}{distDeltaPct.toFixed(1)}%)
+                </em>
+              </strong>
+            </div>
+            <div>
+              <span>Vehicles Used</span>
+              <strong>
+                {baseline.routes.length} → {solution.routes.length}{' '}
+                {vehDelta !== null && vehDeltaPct !== null && (
+                  <em className={vehDelta <= 0 ? 'delta-good' : 'delta-warn'}>
+                    ({vehDeltaPct <= 0 ? '' : '+'}{vehDeltaPct.toFixed(0)}%)
+                  </em>
+                )}
+              </strong>
+            </div>
+            <div>
+              <span>Unserved Stops</span>
+              <strong>
+                {baseline.unserved_customers ?? 0} → {solution.unserved_customers ?? 0}
+              </strong>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="metrics">
         <div className="metric-item">
@@ -107,6 +161,11 @@ export const SolutionPanel: React.FC<SolutionPanelProps> = ({ solution, nodes, v
                       }}>
                         {node?.name || `Stop ${stopId}`}
                         {node?.demand ? <span style={{fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: '8px'}}>Demand: {node.demand}</span> : null}
+                        {!isDepot && (node?.time_window_open !== undefined || node?.time_window_close !== undefined) && (
+                          <span style={{fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: '8px'}}>
+                            TW {formatMinToHHMM(node?.time_window_open ?? 0)}–{formatMinToHHMM(node?.time_window_close ?? 1440)}
+                          </span>
+                        )}
                       </div>
                     </div>
                   );

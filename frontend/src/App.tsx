@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import './App.css';
 import { Node, Vehicle, Edge, VRPSolution, ValidationReport } from './types';
-import { solveVRP, validateScenario, buildDistanceMatrix } from './api/logistics';
+import { solveVRP, compareVRP, validateScenario, buildDistanceMatrix } from './api/logistics';
 import { saveConfig, loadConfig, listConfigs } from './api/db';
 import { solveVRPLocally } from './utils/localSolver';
+import { DELHI_NCR_PRESET, generateDelhi200StopScenario } from './data/delhiNcrPreset';
 import { NodeList } from './components/NodeList';
 import { VehicleList } from './components/VehicleList';
 import { SolutionPanel } from './components/SolutionPanel';
@@ -28,22 +29,25 @@ function App() {
   const [configName, setConfigName] = useState('Default Scenario');
   const [savedConfigs, setSavedConfigs] = useState<string[]>([]);
   const [solution, setSolution] = useState<VRPSolution | null>(null);
+  const [baselineSolution, setBaselineSolution] = useState<VRPSolution | null>(null);
   const [loading, setLoading] = useState(false);
   const [validating, setValidating] = useState(false);
   const [validationReport, setValidationReport] = useState<ValidationReport | null>(null);
   const [resultsCollapsed, setResultsCollapsed] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [activeView, setActiveView] = useState<'optimize' | 'scenario'>('optimize');
-  const [hasEnteredDemo, setHasEnteredDemo] = useState(false);
   const [matrixStatus, setMatrixStatus] = useState('Road matrix initializing...');
   const [loadingMatrix, setLoadingMatrix] = useState(false);
   const [solveError, setSolveError] = useState<string | null>(null);
   const [solveNotice, setSolveNotice] = useState<string | null>(null);
+  const [strategy, setStrategy] = useState<'GREEDY_2OPT' | 'METAHEURISTIC'>('METAHEURISTIC');
+  const [useMlEta, setUseMlEta] = useState(true);
+  const [departureHour, setDepartureHour] = useState(9);
+  const [weather, setWeather] = useState<'clear' | 'rain' | 'fog' | 'heatwave'>('clear');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const savedTheme = window.localStorage.getItem('routeforge-theme');
     return savedTheme === 'dark' ? 'dark' : 'light';
   });
-  const demoPersistenceNotice = 'Demo mode: saved scenarios may reset whenever the free backend restarts.';
   const depotCount = nodes.filter((node) => node.type === 'DEPOT').length;
   const customerCount = nodes.filter((node) => node.type === 'CUSTOMER').length;
   const totalDemand = nodes
@@ -216,13 +220,21 @@ function App() {
     setLoadingMatrix(true);
     setMatrixStatus('Building road travel matrix...');
     try {
-      const matrix = await buildDistanceMatrix(nodes);
+      const matrix = await buildDistanceMatrix(nodes, {
+        use_ml_eta: useMlEta,
+        departure_hour: departureHour,
+        day_of_week: 1,
+        weather,
+      });
+      const mlTag = matrix.ml_eta_applied
+        ? ` + ML ETA (${departureHour}:00, ${weather}${matrix.ml_metrics ? `, R²=${matrix.ml_metrics.r2}` : ''})`
+        : '';
       if (matrix.provider === 'osrm') {
-        setMatrixStatus(`🛣️ Using OSRM road travel matrix (${matrix.edges.length} directed edges)`);
+        setMatrixStatus(`🛣️ OSRM road travel matrix (${matrix.edges.length} edges)${mlTag}`);
       } else if (matrix.provider === 'straight_line_fallback') {
-        setMatrixStatus(`📏 Using estimated straight-line travel matrix (${matrix.edges.length} directed edges)`);
+        setMatrixStatus(`📏 Estimated travel matrix (${matrix.edges.length} edges)${mlTag}`);
       } else {
-        setMatrixStatus(`Using ${matrix.provider.replaceAll('_', ' ')} matrix (${matrix.edges.length} directed edges)`);
+        setMatrixStatus(`Using ${matrix.provider.replaceAll('_', ' ')} matrix (${matrix.edges.length} edges)${mlTag}`);
       }
       return matrix.edges;
     } catch (error: any) {
@@ -254,15 +266,39 @@ function App() {
 
       const dynamicEdges = await prepareDistanceMatrix();
       let result: VRPSolution;
+      let baseline: VRPSolution | null = null;
       try {
-        result = await solveVRP(nodes, dynamicEdges, vehicles, depots, customers, warehouses);
-        setSolveNotice(`Optimized ${result.routes.length} vehicle routes (${result.total_distance_km.toFixed(1)} km) using ${result.algorithm_used}.`);
+        const [greedyRes, optRes] = await compareVRP(
+          nodes,
+          dynamicEdges,
+          vehicles,
+          depots,
+          customers,
+          warehouses,
+          strategy
+        );
+        baseline = greedyRes;
+        result = optRes;
+        const distPct =
+          greedyRes.total_distance_km > 0
+            ? (((optRes.total_distance_km - greedyRes.total_distance_km) / greedyRes.total_distance_km) * 100).toFixed(1)
+            : '0.0';
+        const vehDelta = optRes.routes.length - greedyRes.routes.length;
+        setSolveNotice(
+          `Optimized ${result.routes.length} routes (${result.total_distance_km.toFixed(1)} km, ${distPct}% distance & ${vehDelta <= 0 ? vehDelta : `+${vehDelta}`} vehicles vs. Greedy baseline) using ${result.algorithm_used}.`
+        );
       } catch (backendError: any) {
-        console.warn('Backend solver unavailable, using local heuristic solver:', backendError);
-        result = solveVRPLocally(nodes, vehicles, depots, customers, dynamicEdges);
-        setSolveNotice(`Solved using local heuristic fallback (backend API returned: ${backendError.message})`);
+        console.warn('Backend compare unavailable, trying /optimize or local fallback:', backendError);
+        try {
+          result = await solveVRP(nodes, dynamicEdges, vehicles, depots, customers, warehouses, strategy);
+          setSolveNotice(`Optimized ${result.routes.length} vehicle routes (${result.total_distance_km.toFixed(1)} km) using ${result.algorithm_used}.`);
+        } catch (solveErr: any) {
+          result = solveVRPLocally(nodes, vehicles, depots, customers, dynamicEdges);
+          setSolveNotice(`Solved using local heuristic fallback (backend API returned: ${solveErr.message})`);
+        }
       }
 
+      setBaselineSolution(baseline);
       setSolution(result);
       setResultsCollapsed(false);
     } catch (err: any) {
@@ -272,95 +308,6 @@ function App() {
       setLoading(false);
     }
   };
-
-  if (!hasEnteredDemo) {
-    return (
-      <div className="landing-shell" data-theme={theme}>
-        <header className="landing-topbar">
-          <div className="landing-brand">RouteForge</div>
-          <nav className="landing-actions" aria-label="Account actions">
-            <button className="btn-secondary" onClick={() => alert('Sign in is not connected yet. Try the demo workspace for now.')}>
-              Sign In
-            </button>
-            <button className="btn-secondary" onClick={() => alert('Sign up is not connected yet. Try the demo workspace for now.')}>
-              Sign Up
-            </button>
-            <button
-              className="theme-toggle-btn"
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            >
-              <span className="theme-toggle-icon">{theme === 'dark' ? 'Light' : 'Dark'}</span>
-            </button>
-          </nav>
-        </header>
-
-        <main className="landing-scroll">
-          <section className="landing-hero">
-            <div className="landing-map-background" aria-hidden="true">
-              <RouteMap nodes={nodes} vehicles={vehicles} solution={solution} />
-            </div>
-            <div className="landing-hero-overlay"></div>
-            <div className="landing-hero-content">
-              <p className="landing-kicker">Vehicle routing, validation, and dispatch planning</p>
-              <h1>RouteForge</h1>
-              <p>
-                Build delivery scenarios, import fleet data, validate constraints, and optimize routes on a live map.
-              </p>
-              <div className="landing-cta-row">
-                <button className="btn-primary landing-primary-cta" onClick={() => setHasEnteredDemo(true)}>
-                  Try Demo
-                </button>
-                <button className="btn-secondary" onClick={() => setHasEnteredDemo(true)}>
-                  Open Workspace
-                </button>
-              </div>
-            </div>
-          </section>
-
-          <section className="landing-product-band" aria-label="Product capabilities">
-            <div className="landing-metric-strip">
-              <div>
-                <span>Locations</span>
-                <strong>{nodes.length}</strong>
-              </div>
-              <div>
-                <span>Vehicles</span>
-                <strong>{vehicles.length}</strong>
-              </div>
-              <div>
-                <span>Total Demand</span>
-                <strong>{totalDemand.toFixed(0)}</strong>
-              </div>
-              <div>
-                <span>Fleet Capacity</span>
-                <strong>{totalCapacity.toFixed(0)}</strong>
-              </div>
-            </div>
-
-            <div className="landing-feature-grid">
-              <article>
-                <span>Import</span>
-                <h2>CSV and XLSX scenarios</h2>
-                <p>Load depots, orders, and vehicles without rebuilding the scenario by hand.</p>
-              </article>
-              <article>
-                <span>Validate</span>
-                <h2>Constraint checks before solving</h2>
-                <p>Catch missing depots, invalid coordinates, capacity gaps, and vehicle depot issues early.</p>
-              </article>
-              <article>
-                <span>Optimize</span>
-                <h2>Routes on an operational map</h2>
-                <p>Review route order, fleet allocation, distance, load, and feasibility in the demo workspace.</p>
-              </article>
-            </div>
-          </section>
-        </main>
-      </div>
-    );
-  }
 
   return (
     <div className="app-container" data-theme={theme}>
@@ -422,7 +369,7 @@ function App() {
             <div className="scenario-page-header">
               <div>
                 <h2>Scenario Setup</h2>
-                <p>{demoPersistenceNotice}</p>
+                <p>Configure depots, customer time windows, fleet capacity, or import CSV/XLSX data.</p>
               </div>
 
               <div className="scenario-actions">
@@ -431,10 +378,9 @@ function App() {
                   value={configName}
                   onChange={e => setConfigName(e.target.value)}
                   placeholder="Scenario Name"
-                  title={demoPersistenceNotice}
                 />
-                <button className="btn-primary" onClick={handleSave} title={demoPersistenceNotice}>Save</button>
-                <select className="toolbar-select" onChange={e => handleLoad(e.target.value)} value="" title={demoPersistenceNotice}>
+                <button className="btn-primary" onClick={handleSave}>Save</button>
+                <select className="toolbar-select" onChange={e => handleLoad(e.target.value)} value="">
                   <option value="">Load Scenario...</option>
                   {savedConfigs.map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
@@ -486,12 +432,12 @@ function App() {
           <section className="optimize-page">
             <div className="optimize-page-header">
               <div>
-                <h2>Route Optimization</h2>
+                <h2>Dispatch Control Center</h2>
                 <p>{configName}</p>
               </div>
               <div className="optimize-header-actions">
                 <div className="optimize-status">
-                  {validationReport?.is_valid === false ? 'Needs scenario fixes' : 'Ready for analysis'}
+                  {validationReport?.is_valid === false ? 'Needs scenario fixes' : 'Ready'}
                 </div>
                 <button
                   className="btn-secondary"
@@ -499,7 +445,7 @@ function App() {
                   disabled={loadingMatrix}
                   title="Compute real road distances using OSRM or straight-line fallback"
                 >
-                  {loadingMatrix ? 'Building...' : '🛣️ Road Matrix'}
+                  {loadingMatrix ? 'Building...' : '🛣️ Rebuild Matrix'}
                 </button>
                 <button className="btn-secondary" onClick={() => runValidation(true)} disabled={validating}>
                   {validating ? 'Checking...' : 'Validate'}
@@ -508,12 +454,96 @@ function App() {
                   {loading ? (
                     <>
                       <span className="spinner-mini" style={{ display: 'inline-block', width: '12px', height: '12px', border: '2px solid #ffffff', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite', marginRight: '6px' }}></span>
-                      Optimizing Routes...
+                      Optimizing...
                     </>
                   ) : (
                     '⚡ Optimize Routes'
                   )}
                 </button>
+              </div>
+            </div>
+
+            <div className="dispatch-controls-strip">
+              <div className="control-group">
+                <span className="control-label">Presets</span>
+                <button
+                  className="btn-secondary btn-compact"
+                  onClick={() => {
+                    setNodes(DELHI_NCR_PRESET.nodes);
+                    setVehicles(DELHI_NCR_PRESET.vehicles);
+                    setConfigName('Delhi-NCR Dispatch (20 stops)');
+                    setSolution(null);
+                    setSolveError(null);
+                    setSolveNotice(null);
+                  }}
+                  title="Load realistic 20-stop Delhi-NCR multi-depot scenario"
+                >
+                  🇮🇳 Delhi-NCR (20)
+                </button>
+                <button
+                  className="btn-secondary btn-compact"
+                  onClick={() => {
+                    const preset = generateDelhi200StopScenario();
+                    setNodes(preset.nodes);
+                    setVehicles(preset.vehicles);
+                    setConfigName('Delhi-NCR 200-Stop Scale');
+                    setSolution(null);
+                    setSolveError(null);
+                    setSolveNotice(null);
+                  }}
+                  title="Load 200-stop stress-test benchmark across Delhi-NCR"
+                >
+                  🚀 200-Stop Scale
+                </button>
+              </div>
+
+              <div className="control-group">
+                <span className="control-label">Solver</span>
+                <select
+                  className="toolbar-select"
+                  value={strategy}
+                  onChange={(e) => setStrategy(e.target.value as 'GREEDY_2OPT' | 'METAHEURISTIC')}
+                  title="Routing optimization algorithm"
+                >
+                  <option value="METAHEURISTIC">Metaheuristic (SA + 2-Opt + DP)</option>
+                  <option value="GREEDY_2OPT">Greedy + 2-Opt + DP</option>
+                </select>
+              </div>
+
+              <div className="control-group">
+                <label className="ml-eta-toggle">
+                  <input type="checkbox" checked={useMlEta} onChange={(e) => setUseMlEta(e.target.checked)} />
+                  <span>ML ETA Predictor</span>
+                </label>
+                {useMlEta && (
+                  <>
+                    <select
+                      className="toolbar-select"
+                      style={{ minWidth: '125px' }}
+                      value={departureHour}
+                      onChange={(e) => setDepartureHour(Number(e.target.value))}
+                      title="Departure hour for ML traffic prediction"
+                    >
+                      <option value={8}>08:00 (Peak)</option>
+                      <option value={9}>09:00 (Peak)</option>
+                      <option value={13}>13:00 (Off-Peak)</option>
+                      <option value={18}>18:00 (Peak)</option>
+                      <option value={22}>22:00 (Night)</option>
+                    </select>
+                    <select
+                      className="toolbar-select"
+                      style={{ minWidth: '115px' }}
+                      value={weather}
+                      onChange={(e) => setWeather(e.target.value as 'clear' | 'rain' | 'fog' | 'heatwave')}
+                      title="Weather condition for ML ETA prediction"
+                    >
+                      <option value="clear">☀️ Clear</option>
+                      <option value="rain">🌧️ Rain</option>
+                      <option value="fog">🌫️ Fog</option>
+                      <option value="heatwave">🌡️ Heatwave</option>
+                    </select>
+                  </>
+                )}
               </div>
             </div>
 
@@ -576,7 +606,6 @@ function App() {
               <RouteMap nodes={nodes} vehicles={vehicles} solution={solution} />
             </section>
 
-            <div className="runtime-note">{demoPersistenceNotice}</div>
             <div className="matrix-note">{matrixStatus}</div>
 
             <ValidationPanel report={validationReport} />
@@ -589,7 +618,7 @@ function App() {
                 </div>
 
                 <div className={`collapsible-content ${resultsCollapsed ? 'collapsed' : ''}`}>
-                  <SolutionPanel solution={solution} nodes={nodes} vehicles={vehicles} />
+                  <SolutionPanel solution={solution} baseline={baselineSolution} nodes={nodes} vehicles={vehicles} />
                 </div>
               </section>
             )}

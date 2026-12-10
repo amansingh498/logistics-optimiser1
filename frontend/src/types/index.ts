@@ -7,6 +7,9 @@ export interface Node {
   lat: number;
   lon: number;
   demand: number;
+  time_window_open?: number;
+  time_window_close?: number;
+  service_time_min?: number;
 }
 
 export interface Vehicle {
@@ -53,6 +56,8 @@ export interface Edge {
 export interface DistanceMatrixResult {
   edges: Edge[];
   provider: 'osrm' | 'straight_line' | 'straight_line_fallback' | 'none';
+  ml_eta_applied?: boolean;
+  ml_metrics?: { mae_min: number; rmse_min: number; r2: number } | null;
   warnings: string[];
 }
 
